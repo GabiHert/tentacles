@@ -16,12 +16,12 @@ install() {
 	if [ ! -d "$app" ]; then
 		tmp=$(mktemp -d)
 		echo "downloading, about 470 MB"
-		curl -fsSL --proto '=https' -o "$tmp/orb.dmg" https://orbstack.dev/download/stable/latest/arm64
+		curl -fsSL --proto '=https' -o "${tmp:?}/orb.dmg" https://orbstack.dev/download/stable/latest/arm64
 		hdiutil attach -quiet -nobrowse -readonly -mountpoint "$tmp/mnt" "$tmp/orb.dmg"
 		ok=0
-		signed "$tmp/mnt/OrbStack.app" && ditto "$tmp/mnt/OrbStack.app" "$app.new" && mv "$app.new" "$app" && ok=1
+		signed "$tmp/mnt/OrbStack.app" && ditto "${tmp:?}/mnt/OrbStack.app" "${app:?}.new" && mv "${app:?}.new" "${app:?}" && ok=1
 		hdiutil detach -quiet -force "$tmp/mnt"
-		rm -rf "$tmp" "$app.new"
+		rm -rf "${tmp:?}" "${app:?}.new"
 		[ "$ok" = 1 ] || return 1
 	fi
 	if [ ! -e "$config" ]; then

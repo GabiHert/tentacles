@@ -8,9 +8,12 @@
 # Environment (all optional): UPDATER_OPEN, UPDATER_MV, UPDATER_QUIT_WAIT (seconds, default 60),
 # UPDATER_LAUNCH_WAIT (default 20), UPDATER_LAUNCH_SETTLE (default 2).
 set -u
-pid=$1
-new=$2
-dest=$3
+# Every path below comes from these three, so they are checked here, once: a
+# ${var:?} further down can then never stop the script between the two renames.
+usage="usage: install.sh <pid> <new-app> <installed-app> <app-name> [executable]"
+pid=${1:?$usage}
+new=${2:?$usage}
+dest=${3:?$usage}
 name=${4:-$(basename "$3" .app)}
 open_cmd=${UPDATER_OPEN:-/usr/bin/open}
 mv_cmd=${UPDATER_MV:-/bin/mv}
@@ -21,7 +24,7 @@ staged="$dest.new"
 old="$dest.old"
 exe="$dest/Contents/MacOS/${5:-$name}"
 here=$(cd "$(dirname "$0")" && pwd)
-cleanup() { case "$here" in */app-install-*) rm -rf "$here" ;; esac; }
+cleanup() { case "$here" in */app-install-*) rm -rf "${here:?}" ;; esac; }
 trap cleanup EXIT
 
 log() { echo "install: $*"; }
@@ -55,7 +58,7 @@ restore_failed() {
 # put_back <from> <to>: a rename never lands on an existing path, because mv would move into it.
 put_back() {
   [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
-  "$mv_cmd" "$1" "$2"
+  "$mv_cmd" "${1:?}" "${2:?}"
 }
 gone() { ! kill -0 "$pid" 2>/dev/null; }
 reopen() {
@@ -78,36 +81,36 @@ wait_until() {
 log "waiting for $name (pid $pid) to quit"
 if ! wait_until "$quit_wait" gone; then
   log "$name did not quit within $quit_wait seconds; nothing changed"
-  rm -rf "$new"
+  rm -rf "${new:?}"
   exit 1
 fi
 if [ -e "$old" ]; then
   log "$old is left from an earlier update; nothing changed"
-  rm -rf "$new"
+  rm -rf "${new:?}"
   reopen
   exit 1
 fi
-rm -rf "$staged"
+rm -rf "${staged:?}"
 log "copying $new to $staged"
-if ! /usr/bin/ditto "$new" "$staged"; then
-  rm -rf "$staged" "$new"
+if ! /usr/bin/ditto "${new:?}" "${staged:?}"; then
+  rm -rf "${staged:?}" "${new:?}"
   log "copy failed; nothing changed"
   reopen
   exit 1
 fi
 # The copy beside the installed app is the only one needed from here on.
-rm -rf "$new"
+rm -rf "${new:?}"
 log "moving $dest to $old"
-if ! "$mv_cmd" "$dest" "$old"; then
-  rm -rf "$staged"
+if ! "$mv_cmd" "${dest:?}" "${old:?}"; then
+  rm -rf "${staged:?}"
   log "rename failed; nothing changed"
   reopen
   exit 1
 fi
 log "moving $staged to $dest"
-if ! "$mv_cmd" "$staged" "$dest"; then
+if ! "$mv_cmd" "${staged:?}" "${dest:?}"; then
   put_back "$old" "$dest" || restore_failed
-  rm -rf "$staged"
+  rm -rf "${staged:?}"
   log "rename failed; restored $dest"
   reopen
   exit 1
@@ -116,14 +119,14 @@ log "opening $dest"
 before=" $(matching_pids)"
 "$open_cmd" "$dest"
 if wait_until "$launch_wait" running && sleep "$settle" && running; then
-  rm -rf "$old"
+  rm -rf "${old:?}"
   log "done; removed $old"
   exit 0
 fi
-rm -rf "$staged"
+rm -rf "${staged:?}"
 put_back "$dest" "$staged" || restore_failed
 put_back "$old" "$dest" || restore_failed
-rm -rf "$staged"
+rm -rf "${staged:?}"
 log "the new $name did not start within $launch_wait seconds; restored the previous version"
 reopen
 exit 1

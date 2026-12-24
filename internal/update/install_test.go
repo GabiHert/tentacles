@@ -101,3 +101,13 @@ func TestInstallRestoresWhenNewAppDoesNotStart(t *testing.T) {
 		t.Error(".old is left")
 	}
 }
+
+// A missing path stops the script before it looks at anything.
+func TestInstallScriptRefusesAnEmptyPath(t *testing.T) {
+	for _, args := range [][]string{{"1", "", "/x/Demo.app"}, {"1", "/x/Demo.app", ""}} {
+		out, err := exec.Command("/bin/bash", append([]string{"install.sh"}, append(args, "Demo")...)...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "usage: install.sh") || strings.Contains(string(out), "install: ") {
+			t.Fatalf("%q: %v\n%s", args, err, out)
+		}
+	}
+}
