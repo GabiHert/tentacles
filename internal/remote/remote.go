@@ -359,13 +359,21 @@ func (r Client) Extend(ctx context.Context, name, script string, settings [][2]s
 
 const (
 	checkHead = "cd " + extensionDir + ` 2>/dev/null || exit 0; ` + setPath + `bad=0
-for f in `
-	checkTail = `; do
+`
+	// out is where a check prints: nowhere for the command line. The app keeps
+	// it in a file, since a pipe would wait for what a check leaves running.
+	quietChecks  = "out=/dev/null\nfor f in "
+	loggedChecks = "out=.check.$$\nfor f in "
+	checkTail    = `; do
 	[ -e "$f" ] || continue
-	if (. "./$f"; check) >/dev/null 2>&1; then echo "ok      ${f%.sh}"; else echo "FAILED  ${f%.sh}"; bad=1; fi
+	if (. "./$f"; check) >"$out" 2>&1; then echo "ok      ${f%.sh}"; else
+		echo "FAILED  ${f%.sh}"; bad=1
+		[ "$out" = /dev/null ] || tail -c 4000 "$out" | tail -n 20 | LC_ALL=C sed 's/^/| /'
+	fi
 done
+[ "$out" = /dev/null ] || rm -f "${out:?}"
 exit $bad`
-	checkScript = checkHead + "*.sh" + checkTail
+	checkScript = checkHead + quietChecks + "*.sh" + checkTail
 )
 
 // Check runs the check of every extension installed there.

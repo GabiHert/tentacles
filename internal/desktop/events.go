@@ -52,7 +52,7 @@ func IconFor(s State, opened time.Time) Icon {
 				i.NeedsYou = true
 			}
 		}
-		if slices.ContainsFunc(m.Extensions, func(e Extension) bool { return e.State == "fails" }) {
+		if slices.ContainsFunc(m.Extensions, func(e Extension) bool { return e.State == "fails" || e.State == "stopped" }) {
 			i.NeedsYou = true
 		}
 	}
@@ -98,6 +98,12 @@ func Notifications(old, new State, since time.Time) []Notification {
 		if i >= 0 && old.Macs[i].LastSeen != nil && !old.Macs[i].LastSeen.Before(since) {
 			out = append(out, macNews(old.Macs[i], m, since)...)
 		}
+		// This one is news at a first answer too: jobs will fail now.
+		var before []Extension
+		if i >= 0 {
+			before = old.Macs[i].Extensions
+		}
+		out = append(out, stoppedNews(before, m)...)
 	}
 	if u := new.App.Update; u.State == "new" && (old.App.Update.State != "new" || old.App.Update.Latest != u.Latest) {
 		body := "Open tentacles to install it"
@@ -105,6 +111,23 @@ func Notifications(old, new State, since time.Time) []Notification {
 			body = "Installs when no window is open"
 		}
 		out = append(out, Notification{ID: "update/" + u.Latest, Title: "tentacles " + u.Latest + " is out", Body: body})
+	}
+	return out
+}
+
+// stoppedID names the notification about software that stopped. It is sent
+// again only once the software has run.
+func stoppedID(alias, name string) string { return alias + "/stopped/" + name }
+
+func stoppedNews(before []Extension, m Mac) []Notification {
+	var out []Notification
+	for _, e := range m.Extensions {
+		if e.State != "stopped" || slices.ContainsFunc(before, func(o Extension) bool { return o.Name == e.Name && o.State == "stopped" }) {
+			continue
+		}
+		out = append(out, Notification{ID: stoppedID(m.Alias, e.Name), Title: e.Title + " stopped on " + m.Alias,
+			Body: "Jobs that need it will fail until it starts again", Button: "Details",
+			Payload: payload(Show{View: "mac", Mac: m.Alias, Tab: "extensions"})})
 	}
 	return out
 }

@@ -113,7 +113,8 @@ type Extension struct {
 	Title       string `json:"title"` // OrbStack
 	Description string `json:"description"`
 	Own         bool   `json:"own"`
-	// State is unknown, ok, fails, none, checking or installing.
+	// State is unknown, ok, fails, none, checking, installing or stopped: its
+	// software is not running on a Mac that takes jobs.
 	State string `json:"state"`
 	Log   string `json:"log,omitempty"` // the end of what it printed
 }

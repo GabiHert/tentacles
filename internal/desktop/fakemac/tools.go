@@ -258,7 +258,7 @@ func (w *World) ssh(args []string) int {
 		}
 		return 0
 	case strings.HasPrefix(script, "/bin/sh -c "):
-		return check(m, words(script)[2])
+		return w.check(addr, m, words(script)[2])
 	}
 	if m.NotInstalled {
 		return say(127, "sh: /usr/local/bin/tentacles: No such file or directory")
@@ -436,6 +436,7 @@ func (w *World) extend(addr string, m Mac, script string) int {
 	says, known := m.Software[name[1]]
 	installed := slices.Contains(m.Report.Extensions, name[1])
 	if installed && known && says == "" {
+		w.start(addr, name[1])
 		fmt.Print(authorized + "\r\nalready working\r\n")
 		return 0
 	}
@@ -473,11 +474,29 @@ func (w *World) extend(addr string, m Mac, script string) int {
 		}
 		m.Software[name[1]] = ""
 	})
+	w.start(addr, name[1])
 	return 0
 }
 
-// check runs the check of the installed extensions.
-func check(m Mac, script string) int {
+// Stop stops the software of an extension on the Mac at addr, as a cut does.
+// Its check starts it again.
+func (w *World) Stop(addr, name string) error {
+	return w.Set(addr, func(m *Mac) {
+		if !slices.Contains(m.Report.Stopped, name) {
+			m.Report.Stopped = append(m.Report.Stopped, name)
+		}
+	})
+}
+
+func (w *World) start(addr, name string) {
+	w.Set(addr, func(m *Mac) {
+		m.Report.Stopped = slices.DeleteFunc(m.Report.Stopped, func(n string) bool { return n == name })
+	})
+}
+
+// check runs the check of the installed extensions, which starts what of
+// theirs is not running.
+func (w *World) check(addr string, m Mac, script string) int {
 	_, after, ok := strings.Cut(script, "for f in ")
 	files, _, ok2 := strings.Cut(after, "; do")
 	if !ok || !ok2 {
@@ -495,9 +514,13 @@ func check(m Mac, script string) int {
 	code := 0
 	for _, n := range names {
 		if m.Software[n] == "" {
+			w.start(addr, n)
 			fmt.Printf("ok      %s\n", n)
 		} else {
 			fmt.Printf("FAILED  %s\n", n)
+			if strings.Contains(script, "out=.check.") {
+				fmt.Printf("| %s\n", strings.ReplaceAll(m.Software[n], "\n", "\n| "))
+			}
 			code = 1
 		}
 	}

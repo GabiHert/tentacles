@@ -28,6 +28,9 @@ func TestSeed(t *testing.T) {
 	r := seeded(t, time.Hour)
 	s := r.start()
 	office := r.mode("office", "working")
+	if got := software(office, "orbstack").State; got != "unknown" {
+		t.Error("orbstack of office does not run:", got)
+	}
 	r.mode("studio", "stopped")
 	last := r.mode("bedroom", "noanswer").LastSeen
 	now := time.Now()

@@ -232,6 +232,7 @@ func (r Client) pull(ctx context.Context, project, path string) (stderr string, 
 type Check struct {
 	Name string
 	OK   bool
+	Log  string // the end of what a failing check printed
 }
 
 // CheckExtensions checks the named extensions, or every installed one. Those
@@ -248,12 +249,18 @@ func (r Client) CheckExtensions(ctx context.Context, names ...string) ([]Check, 
 		}
 		files = strings.Join(quoted, " ")
 	}
-	out, _, err := r.capture(ctx, "/bin/sh -c "+Quote(checkHead+files+checkTail))
+	out, _, err := r.capture(ctx, "/bin/sh -c "+Quote(checkHead+loggedChecks+files+checkTail))
 	var all []Check
 	failed := false
 	for line := range strings.Lines(out) {
+		if text, ok := strings.CutPrefix(line, "| "); ok {
+			if n := len(all); n > 0 {
+				all[n-1].Log += strings.ToValidUTF8(text, "")
+			}
+			continue
+		}
 		if f := strings.Fields(line); len(f) == 2 && (f[0] == "ok" || f[0] == "FAILED") {
-			all = append(all, Check{f[1], f[0] == "ok"})
+			all = append(all, Check{Name: f[1], OK: f[0] == "ok"})
 			failed = failed || f[0] == "FAILED"
 		}
 	}

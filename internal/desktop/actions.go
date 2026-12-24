@@ -439,11 +439,21 @@ func (s *Service) checkExtensions(in struct{ Mac, Name string }) error {
 	if err == nil {
 		for _, c := range checks {
 			m.checks[c.Name] = map[bool]string{true: "ok", false: "fails"}[c.OK]
-			delete(m.logs, c.Name)
+			m.logs[c.Name] = c.Log
+			// A check starts what it needs: the next report says what runs.
+			m.forgetStopped(c.Name)
+			if c.OK {
+				delete(s.sent, stoppedID(m.alias, c.Name))
+			}
 		}
+		m.gen++
 	}
 	s.publish()
 	return err
+}
+
+func (m *machine) forgetStopped(name string) {
+	m.stopped = slices.DeleteFunc(slices.Clone(m.stopped), func(n string) bool { return n == name })
 }
 
 func (s *Service) script(name string) (extensions.Extension, error) {
@@ -498,6 +508,7 @@ func (s *Service) installExtension(in secretM) error {
 	case err == nil:
 		m.checks[e.Name] = "ok"
 		delete(m.logs, e.Name)
+		m.forgetStopped(e.Name)
 		if !slices.Contains(m.installed, e.Name) {
 			m.installed = append(slices.Clone(m.installed), e.Name)
 		}

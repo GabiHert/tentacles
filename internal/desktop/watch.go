@@ -6,6 +6,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type machine struct {
 
 	last      Mac // what it said
 	installed []string
+	stopped   []string // of those, the ones whose software is not running
 
 	// gen changes when an action changes the Mac: a report asked for before
 	// that is out of date.
@@ -303,7 +305,7 @@ func (s *Service) heard(m *machine, r *report.Report, projects map[string]string
 			m.updateFailed = false
 		}
 		last.ClaudeInstalled, last.ClaudeSignedIn = r.Claude.Installed, r.Claude.SignedIn
-		m.installed = r.Extensions
+		m.installed, m.stopped = r.Extensions, r.Stopped
 		last.Jobs = jobsOf(r.Jobs, projects)
 		last.Mode, last.MaintenanceUntil = "unprotected", nil
 		if st := r.Status; st != nil {
@@ -313,6 +315,13 @@ func (s *Service) heard(m *machine, r *report.Report, projects map[string]string
 				last.MaintenanceUntil = &until
 			}
 			last.Stats = statsOf(st.Stats)
+		}
+		if takesJobs(last.Mode) { // what runs may be news again when it stops
+			for _, name := range r.Extensions {
+				if !slices.Contains(r.Stopped, name) {
+					delete(s.sent, stoppedID(m.alias, name))
+				}
+			}
 		}
 		for name := range m.cancelling {
 			if !jobIs(last.Jobs, name, "running") && !jobIs(last.Jobs, name, "cancelling") {

@@ -116,7 +116,12 @@ func (s *Service) extensionsOf(m *machine) []Extension {
 		installed := slices.Contains(m.installed, e.Name)
 		check := m.checks[e.Name]
 		switch {
-		case check == "installing" || check == "fails":
+		case check == "installing":
+			e.State, e.Log = check, m.logs[e.Name]
+		// Only where jobs run: a stopped Mac has all of it stopped by design.
+		case installed && check != "checking" && takesJobs(m.last.Mode) && slices.Contains(m.stopped, e.Name):
+			e.State = "stopped"
+		case check == "fails":
 			// A failed install leaves it out of the report, and still shows.
 			e.State, e.Log = check, m.logs[e.Name]
 		case !installed:

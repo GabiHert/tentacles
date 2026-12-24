@@ -180,14 +180,22 @@ func TestCheckExtensions(t *testing.T) {
 	if got, err := r.CheckExtensions(t.Context()); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
-	f.write("remote/.tentacles/extensions/good.sh", "check() { true; }")
-	f.write("remote/.tentacles/extensions/bad.sh", "check() { echo noise; false; }")
+	f.write("remote/.tentacles/extensions/good.sh", "check() { echo fine; }")
+	// What it leaves running holds nothing open.
+	f.write("remote/.tentacles/extensions/bad.sh", "check() { sleep 20 & echo '| why'; echo more >&2; false; }")
+	start := time.Now()
 	got, err := r.CheckExtensions(t.Context())
-	if err != nil || !reflect.DeepEqual(got, []Check{{"bad", false}, {"good", true}}) {
-		t.Fatal(got, err)
+	if err != nil || !reflect.DeepEqual(got, []Check{{Name: "bad", Log: "| why\nmore\n"}, {Name: "good", OK: true}}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if took := time.Since(start); took > 15*time.Second {
+		t.Error("waited for what the check left running:", took)
+	}
+	if left, _ := filepath.Glob(filepath.Join(f.dir, "remote/.tentacles/extensions/.check*")); len(left) != 0 {
+		t.Error("left behind", left)
 	}
 	got, err = r.CheckExtensions(t.Context(), "good", "absent")
-	if err != nil || !reflect.DeepEqual(got, []Check{{"good", true}}) {
+	if err != nil || !reflect.DeepEqual(got, []Check{{Name: "good", OK: true}}) {
 		t.Fatal(got, err)
 	}
 	if _, err := r.CheckExtensions(t.Context(), "a;id"); err == nil {

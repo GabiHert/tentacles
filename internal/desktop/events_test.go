@@ -136,6 +136,8 @@ func TestNotificationTargets(t *testing.T) {
 func TestIcon(t *testing.T) {
 	fails := mac("working")
 	fails.Extensions = []Extension{{Name: "orbstack", State: "fails"}}
+	stopped := mac("working")
+	stopped.Extensions = []Extension{{Name: "orbstack", State: "stopped"}}
 	update := with(mac("working"))
 	update.App.Update = Update{State: "new", Latest: "0.5.1"}
 	for _, c := range []struct {
@@ -151,6 +153,7 @@ func TestIcon(t *testing.T) {
 		{"two jobs", with(mac("working", job("running", 0)), mac("maintenance", job("cancelling", 0))), Icon{Jobs: 2, Label: "tentacles, 2 jobs running"}},
 		{"jobs of a silent Mac", with(mac("noanswer", job("running", 0))), Icon{Dimmed: true, Label: "tentacles, no Mac to send to"}},
 		{"fails", with(fails), Icon{NeedsYou: true, Label: "tentacles needs you"}},
+		{"stopped software", with(stopped), Icon{NeedsYou: true, Label: "tentacles needs you"}},
 		{"update", update, Icon{NeedsYou: true, Label: "tentacles needs you"}},
 		{"interrupted since opened", with(mac("working", job("interrupted", time.Hour))), Icon{NeedsYou: true, Label: "tentacles needs you"}},
 		{"interrupted and seen", with(mac("working", job("interrupted", -time.Hour))), Icon{Label: "tentacles, ready"}},
