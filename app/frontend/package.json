@@ -7,7 +7,8 @@
     "test": "vitest run",
     "build": "vite build",
     "compare": "node scripts/compare.mjs",
-    "design-text": "node scripts/design-text.mjs"
+    "design-text": "node scripts/design-text.mjs",
+    "e2e": "vite build && touch dist/.gitkeep && playwright test -c e2e/playwright.config.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.5",
@@ -17,8 +18,9 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@testing-library/react": "^16.3.0",
+    "@playwright/test": "^1.66.1",
     "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.3.0",
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
