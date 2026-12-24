@@ -91,6 +91,8 @@ type Store struct {
 	Supervise, Dispatch []string
 	Machine             Machine
 	Err                 io.Writer // notes for whoever follows an output
+	// frozen are the pauses the dispatcher could not write down.
+	frozen map[string]time.Time
 }
 
 func (s Store) machine() Machine {
@@ -210,7 +212,14 @@ func (s Store) load(name string) (Job, error) {
 	if err != nil {
 		return j, err
 	}
-	return j, json.Unmarshal(b, &j)
+	if err := json.Unmarshal(b, &j); err != nil {
+		return j, err
+	}
+	// The name is used in paths: it is the folder's or nothing.
+	if j.Name != name {
+		return Job{}, fmt.Errorf("%s holds the file of another job", name)
+	}
+	return j, nil
 }
 
 // change edits one job under the lock.
@@ -268,6 +277,8 @@ func (s Store) settle(j *Job, alive bool, legacy string) {
 	case j.State == stateCopying && !s.cancelled(j.Name):
 		j.Result, j.Why = "waiting", "its folder is being copied"
 	case j.State == stateCopying:
+		end()
+	case (j.State == stateWaiting || j.State == stateStarting && !alive) && s.cancelled(j.Name):
 		end()
 	case j.State == stateWaiting, j.State == stateStarting && !alive:
 		j.State, j.Result = stateWaiting, "waiting"
@@ -411,19 +422,29 @@ func (s Store) Forget(name string) error {
 // queueWait is how long Queue waits to say whether the job began.
 const queueWait = 10 * time.Second
 
+// CheckMemory refuses a job that asks for what this Mac cannot give. 0 asks
+// for nothing.
+func (s Store) CheckMemory(memory int64) error {
+	usable := jobsMemory(s.machine().Memory(), 0)
+	switch {
+	case memory < 0, memory > 0 && memory < 64<<20:
+		return errors.New("a job needs at least 0.07 GB of memory")
+	case memory > usable:
+		return fmt.Errorf("this Mac has %s of memory for jobs, and %s were asked for", gigabytes(usable), gigabytes(memory))
+	}
+	return nil
+}
+
 // Queue puts a reserved job in line and answers when it runs, or why it
 // waits. memory is what the person asked for, in bytes, or 0.
 func (s Store) Queue(name string, command []string, memory int64) (Job, error) {
-	if len(command) == 0 || memory < 0 {
+	if len(command) == 0 {
 		return Job{}, errors.New("a command is required")
 	}
+	if err := s.CheckMemory(memory); err != nil {
+		return Job{}, err
+	}
 	usable := jobsMemory(s.machine().Memory(), 0)
-	if memory > 0 && memory < 64<<20 {
-		return Job{}, errors.New("a job needs at least 0.07 GB of memory")
-	}
-	if memory > usable {
-		return Job{}, fmt.Errorf("this Mac has %s of memory for jobs, and %s were asked for", gigabytes(usable), gigabytes(memory))
-	}
 	var cancelled bool
 	err := s.change(name, func(j *Job) error {
 		if j.State != stateCopying {
@@ -445,8 +466,10 @@ func (s Store) Queue(name string, command []string, memory int64) (Job, error) {
 	if cancelled {
 		return Job{}, errors.New("the job was cancelled while its files were copied")
 	}
-	if err := s.kick(); err != nil {
-		return Job{}, err
+	// The job is in line whether or not a dispatcher could be started now: the
+	// next command tries again.
+	if err := s.kick(); err != nil && s.Err != nil {
+		fmt.Fprintln(s.Err, "tentacles:", err)
 	}
 	for end := time.Now().Add(queueWait); ; time.Sleep(50 * time.Millisecond) {
 		j, err := s.get(name)
@@ -654,9 +677,11 @@ func (s Store) Cancel(name string, grace time.Duration) error {
 	if err == nil && !j.live() {
 		err = fmt.Errorf("%s is not running", name)
 	}
+	var unwritten error
 	if err == nil {
-		// Written first, so that the supervisor knows why the job ended.
-		err = os.WriteFile(s.cancelPath(name), nil, 0o600)
+		// Written first, so that the supervisor knows why the job ended. A disk
+		// that takes no writes does not keep a running job alive.
+		unwritten = os.WriteFile(s.cancelPath(name), nil, 0o600)
 	}
 	if err == nil && j.State == stateWaiting {
 		j.State, j.Result, j.Ended, j.Why = stateEnded, "cancelled", time.Now(), ""
@@ -664,7 +689,7 @@ func (s Store) Cancel(name string, grace time.Duration) error {
 	}
 	unlock()
 	if err != nil || j.State == stateEnded || j.State == stateCopying {
-		return err
+		return cmp.Or(err, unwritten)
 	}
 	s.signal(name, syscall.SIGCONT) // a paused one would not hear
 	s.signal(name, syscall.SIGTERM)
@@ -674,11 +699,12 @@ func (s Store) Cancel(name string, grace time.Duration) error {
 	}
 	for end := time.Now().Add(grace); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		if over() {
-			return nil
+			return unwritten
 		}
+		s.signal(name, syscall.SIGCONT) // in case it was paused just now
 	}
 	s.kill(name)
-	return nil
+	return unwritten
 }
 
 // removeAll also deletes folders that a job left read-only, as Go's module
@@ -728,21 +754,19 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 		case j.live() && !s.abandoned(j):
 			busy[j.Project] = true
 		case s.uploading(j):
+			// Cancelled, and its sender long gone: the place is given back.
+			if fi, err := os.Stat(s.cancelPath(j.Name)); err == nil && time.Since(fi.ModTime()) > time.Hour {
+				failed = errors.Join(failed, s.drop(j))
+			}
 		case !projects && j.Copy && !j.Started.IsZero():
 			kept++
 		default:
 			failed = errors.Join(failed, s.drop(j))
 		}
 	}
+	failed = errors.Join(failed, s.sweep())
 	if !projects {
 		return kept, failed
-	}
-	// What a cut left without a job.
-	left, _ := os.ReadDir(filepath.Join(s.Dir, copies))
-	for _, e := range left {
-		if _, err := os.Stat(s.jobDir(e.Name())); errors.Is(err, fs.ErrNotExist) {
-			failed = errors.Join(failed, removeAll(filepath.Join(s.Dir, copies, e.Name())))
-		}
 	}
 	dirs, err := os.ReadDir(filepath.Join(s.Dir, "projects"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -754,6 +778,30 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 		}
 	}
 	return kept, failed
+}
+
+// sweep removes what a cut left and no job knows: half made job folders and
+// copies. The lock is held, under which jobs are made.
+func (s Store) sweep() (failed error) {
+	known := map[string]bool{}
+	entries, _ := os.ReadDir(filepath.Join(s.Dir, "jobs"))
+	for _, e := range entries {
+		j, err := s.load(e.Name())
+		if err != nil {
+			failed = errors.Join(failed, removeAll(s.jobDir(e.Name())))
+			continue
+		}
+		if j.Copy {
+			known[j.Folder] = true
+		}
+	}
+	left, _ := os.ReadDir(filepath.Join(s.Dir, copies))
+	for _, e := range left {
+		if !known[copies+"/"+e.Name()] {
+			failed = errors.Join(failed, removeAll(filepath.Join(s.Dir, copies, e.Name())))
+		}
+	}
+	return failed
 }
 
 // Folder says where a job's results are, inside the store's folder: its own,

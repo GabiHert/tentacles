@@ -71,7 +71,12 @@ func (m testMac) number(name string, otherwise int64) int64 {
 	return otherwise
 }
 
-func (m testMac) MayRun() bool                   { return !m.exists("open") }
+func (m testMac) MayRun() bool {
+	if len(os.Args) > 1 && os.Args[1] == "supervise" && m.exists("no-supervisor") {
+		return false
+	}
+	return !m.exists("open")
+}
 func (m testMac) Memory() int64                  { return m.number("memory", 6<<30) }
 func (testMac) CPUs() int                        { return 8 }
 func (m testMac) Pressed() bool                  { return m.exists("pressed") }
@@ -118,9 +123,25 @@ func newRig(t *testing.T) rig {
 			}
 		}
 		h.until("the dispatcher leaves", func() bool { return h.dispatcher() == 0 })
+		sweep(dir)
 		removeAll(dir)
 	})
 	return h
+}
+
+// sweep kills whatever still works in a test's folder, as a child that a
+// failing test let go would. Only that folder's: it was just made.
+func sweep(dir string) {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return
+	}
+	all, _ := ThisMac{}.Processes()
+	for _, p := range all {
+		if p.PID != os.Getpid() && under(p.Cwd, real) {
+			syscall.Kill(p.PID, syscall.SIGKILL)
+		}
+	}
 }
 
 func (h rig) write(name, text string) {

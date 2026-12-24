@@ -33,7 +33,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const zombie = 5 // SZOMB
+const (
+	procStopped = 4 // SSTOP
+	procZombie  = 5 // SZOMB
+)
 
 // Memory is the Mac's, in bytes.
 func (ThisMac) Memory() int64 {
@@ -66,13 +69,13 @@ func (ThisMac) Processes() ([]Process, error) {
 	out := make([]Process, 0, len(ks))
 	var folder [4096]C.char
 	for _, k := range ks {
-		if k.Proc.P_stat == zombie {
+		if k.Proc.P_stat == procZombie {
 			continue
 		}
 		pid := int(k.Proc.P_pid)
 		p := Process{
 			PID: pid, PPID: int(k.Eproc.Ppid), PGID: int(k.Eproc.Pgid), Start: started(k),
-			Footprint: int64(C.footprint(C.int(pid))),
+			Footprint: int64(C.footprint(C.int(pid))), Stopped: k.Proc.P_stat == procStopped,
 		}
 		p.SID, _ = unix.Getsid(pid)
 		p.Path, p.Job = arguments(pid)

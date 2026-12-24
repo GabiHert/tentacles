@@ -13,6 +13,10 @@ const (
 	// holdAfter is how long a job may see later ones go ahead of it. Then
 	// room is held until it fits.
 	holdAfter = 10 * time.Minute
+	// nextPause is how long a pause is given before macOS saying that it is
+	// still critically short pauses another. A paused job keeps its memory, so
+	// the figures alone would pause them all.
+	nextPause = 30 * time.Second
 	// longPause is when a paused job goes on even with little to spare.
 	longPause = 5 * time.Minute
 	// diskFloor is always left free where the jobs are.
@@ -104,14 +108,43 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		}
 	}
 
-	slices.SortStableFunc(active, func(a, b *Job) int { return a.Started.Compare(b.Started) })
+	// Oldest first. One that is starting has no time yet: it is the newest.
+	slices.SortStableFunc(active, func(a, b *Job) int {
+		if a.Started.IsZero() != b.Started.IsZero() {
+			return -cmp.Compare(a.Started.Unix(), b.Started.Unix())
+		}
+		return a.Started.Compare(b.Started)
+	})
 	full := r.Pressed || used > r.Memory/100*97
 	short := r.DiskFree < diskShort
-	for _, j := range slices.Backward(active) {
-		// The last one awake goes on: pausing it would help nobody.
-		if (full || short) && awake > 1 && !j.Paused && !j.legacy && j.State == stateRunning {
-			p.Pause = j
-			return p
+	// A paused job keeps its memory. So after one, the figures alone pause no
+	// other: only a while later, with macOS still critically short or the jobs
+	// above all the room there is.
+	enough := false
+	if paused {
+		var last time.Time
+		for _, j := range active {
+			if j.Paused && j.PausedAt.After(last) {
+				last = j.PausedAt
+			}
+		}
+		enough = now.Sub(last) < nextPause || !r.Pressed && used <= r.Memory
+	}
+	// The last one awake goes on: pausing it would help nobody.
+	if (full && !enough || short) && awake > 1 {
+		for _, j := range slices.Backward(active) {
+			_, there := r.Used[j.Name]
+			// One still starting with no process yet has nothing to stop.
+			if j.Paused || j.legacy || j.Cancelling || j.State == stateStarting && !there {
+				continue
+			}
+			// With a process it cannot be paused yet, and the older ones are
+			// not to pay for it.
+			if j.State == stateRunning {
+				p.Pause = j
+				return p
+			}
+			break
 		}
 	}
 	roomy := !full && used < r.Memory/100*85 && r.DiskFree > diskFloor

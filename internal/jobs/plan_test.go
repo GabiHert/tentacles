@@ -133,6 +133,133 @@ func TestPausedGoesOnAfterAWhile(t *testing.T) {
 	}
 }
 
+// Pausing the one before it would freeze a job that had done nothing wrong.
+func TestNobodyIsPausedWhileTheNewestStarts(t *testing.T) {
+	a, b := running("a", 100, 0), running("b", 100, time.Minute)
+	b.State = stateStarting
+	r := roomy(map[string]int64{"b": 1}) // its process is there
+	r.DiskFree = 5e8
+	if p := decide([]*Job{a, b}, r, t0.Add(time.Hour)); p.Pause != nil {
+		t.Fatal("paused", p.Pause.Name)
+	}
+}
+
+func TestACancelledJobIsNotChosenForAPause(t *testing.T) {
+	a, b, c := running("a", 100, 0), running("b", 100, time.Minute), running("c", 100, 2*time.Minute)
+	c.Cancelling = true
+	r := roomy(nil)
+	r.Pressed = true
+	if p := decide([]*Job{a, b, c}, r, t0.Add(time.Hour)); p.Pause != b {
+		t.Fatalf("%+v", p.Pause)
+	}
+}
+
+// A paused job keeps its memory: one excess must not pause them all.
+func TestOneExcessPausesOneJob(t *testing.T) {
+	a, b, c := running("a", 100, 0), running("b", 100, time.Minute), running("c", 100, 2*time.Minute)
+	jobs := []*Job{a, b, c}
+	use := func() room { return roomy(map[string]int64{"a": 1000, "b": 1000, "c": 1000}) }
+	if p := decide(jobs, use(), t0); p.Pause != c {
+		t.Fatalf("%+v", p.Pause)
+	}
+	c.Paused, c.PausedAt = true, t0
+	if p := decide(jobs, use(), t0.Add(time.Hour)); p.Pause != nil {
+		t.Fatal("the figures alone paused a second one")
+	}
+	r := use()
+	r.Pressed = true
+	if p := decide(jobs, r, t0.Add(29*time.Second)); p.Pause != nil {
+		t.Fatal("too soon")
+	}
+	if p := decide(jobs, r, t0.Add(30*time.Second)); p.Pause != b {
+		t.Fatal("macOS still says it is short", p.Pause)
+	}
+}
+
+// simulate runs the rules for a while. grow says how a running job's memory
+// changes in a tick of 3 seconds.
+func simulate(jobs []*Job, r room, ticks int, grow func(*Job, int64) int64) (peak int64, turns int) {
+	now := t0.Add(time.Hour)
+	for range ticks {
+		var sum int64
+		for _, j := range jobs {
+			if !j.Paused {
+				r.Used[j.Name] = grow(j, r.Used[j.Name])
+			}
+			sum += r.Used[j.Name]
+		}
+		peak = max(peak, sum)
+		p := decide(jobs, r, now)
+		if p.Pause != nil {
+			p.Pause.Paused, p.Pause.PausedAt = true, now
+			turns++
+		}
+		if p.Resume != nil {
+			p.Resume.Paused = false
+			turns++
+		}
+		now = now.Add(3 * time.Second)
+	}
+	return peak, turns
+}
+
+func four(each int64) ([]*Job, room) {
+	var jobs []*Job
+	used := map[string]int64{}
+	for i, name := range []string{"a", "b", "c", "d"} {
+		jobs = append(jobs, running(name, 700, time.Duration(i)*time.Minute))
+		used[name] = each
+	}
+	return jobs, roomy(used)
+}
+
+func still(_ *Job, m int64) int64 { return m }
+
+// macOS short of memory while the jobs use little must not pause and resume
+// the same one for ever.
+func TestPressureDoesNotFlap(t *testing.T) {
+	jobs, r := four(400)
+	r.Pressed = true
+	if _, turns := simulate(jobs, r, 200, still); turns > 3 {
+		t.Fatalf("%d pauses and resumes in 10 minutes", turns)
+	}
+	if jobs[0].Paused {
+		t.Error("the oldest is paused")
+	}
+}
+
+func TestOneExcessDoesNotFlapEither(t *testing.T) {
+	jobs, r := four(740)
+	if _, turns := simulate(jobs, r, 200, still); turns != 1 {
+		t.Fatalf("%d pauses and resumes in 10 minutes", turns)
+	}
+}
+
+// Above the whole room, one pause was not enough, whatever macOS says.
+func TestOverTheRoomPausesAnother(t *testing.T) {
+	jobs, r := four(800)
+	jobs[3].Paused, jobs[3].PausedAt = true, t0
+	if p := decide(jobs, r, t0.Add(29*time.Second)); p.Pause != nil {
+		t.Fatal("too soon")
+	}
+	if p := decide(jobs, r, t0.Add(30*time.Second)); p.Pause != jobs[2] {
+		t.Fatalf("%+v", p.Pause)
+	}
+}
+
+func TestAStartingJobIsTheNewest(t *testing.T) {
+	a := running("a", 700, 0)
+	b := &Job{Name: "b", State: stateStarting, NeedMemory: 700 * mib} // no start time yet
+	if p := decide([]*Job{b, a}, roomy(map[string]int64{"a": 2950, "b": 1}), t0); p.Pause != nil {
+		t.Fatal("paused the older one")
+	}
+	// With no process yet it holds nobody back.
+	c := running("c", 100, time.Minute)
+	if p := decide([]*Job{b, a, c}, roomy(map[string]int64{"a": 2900, "c": 50}), t0); p.Pause != c {
+		t.Fatalf("%+v", p.Pause)
+	}
+}
+
 func TestOutsideProcessesTakeTheirShare(t *testing.T) {
 	// 8 GiB, a fifth or 2 GiB kept, and 1 GiB taken by what is no job.
 	if got := jobsMemory(8<<30, 1<<30); got != 5<<30 {

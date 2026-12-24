@@ -35,7 +35,10 @@ func detach(command []string, last string, out *os.File, extra ...*os.File) erro
 	if err := c.Start(); err != nil {
 		return err
 	}
-	return c.Process.Release()
+	// Reaped whenever it ends, by a dispatcher that outlives many of them. A
+	// command that exits first leaves it to the system.
+	go c.Wait()
+	return nil
 }
 
 // Run runs a job to its end. It is the job's supervisor.
@@ -43,16 +46,22 @@ func (s Store) Run(name string) error {
 	syscall.CloseOnExec(3) // the lock is this process's, not the job's
 	var j Job
 	err := s.change(name, func(x *Job) error {
-		if s.cancelled(name) {
+		switch {
+		case s.cancelled(name):
 			x.State, x.Result, x.Started, x.Ended = stateEnded, "cancelled", time.Time{}, time.Now()
-		} else {
+		// The guard spares this process, so it asks for itself, right before
+		// the command: the lid may have opened since the dispatcher asked. The
+		// job goes back to its place in line.
+		case !s.machine().MayRun():
+			x.State, x.Started, x.Why = stateWaiting, time.Time{}, stoppedWhy
+		default:
 			// Said before the command starts: from here on it is never run again.
 			x.State = stateRunning
 		}
 		j = *x
 		return nil
 	})
-	if err != nil || j.State == stateEnded {
+	if err != nil || j.State != stateRunning {
 		return err
 	}
 	// A login shell sets PATH the way the user's own Terminal does.
@@ -142,6 +151,7 @@ func (s Store) Revive() error {
 // RunDispatcher looks after the jobs until none runs or waits. Only one does at
 // a time.
 func (s Store) RunDispatcher() error {
+	s.frozen = map[string]time.Time{}
 	for {
 		if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 			return err
@@ -194,7 +204,6 @@ func (s Store) reconcile() error {
 		return err
 	}
 	entries, err := os.ReadDir(filepath.Join(s.Dir, "jobs"))
-	var orphaned []string
 	for _, e := range entries {
 		alive := held(s.alivePath(e.Name()))
 		j, lerr := s.load(e.Name())
@@ -204,6 +213,9 @@ func (s Store) reconcile() error {
 		switch {
 		case j.State == stateCopying && s.abandoned(j):
 			err = errors.Join(err, s.drop(j))
+		case (j.State == stateWaiting || j.State == stateStarting && !alive) && s.cancelled(j.Name):
+			j.State, j.Result, j.Why, j.Ended = stateEnded, "cancelled", "", time.Now()
+			err = errors.Join(err, s.save(j))
 		case j.State == stateStarting && !alive: // its command never began
 			j.State, j.Started, j.Tries = stateWaiting, time.Time{}, j.Tries+1
 			if j.Tries > 3 {
@@ -211,18 +223,16 @@ func (s Store) reconcile() error {
 			}
 			err = errors.Join(err, s.save(j))
 		case j.State == stateRunning && !alive: // its supervisor died
+			// Killed before it is called ended: nothing runs uncounted.
+			s.kill(j.Name)
 			j.State, j.Paused, j.Why, j.Ended = stateEnded, false, "", time.Time{}
 			if s.cancelled(j.Name) {
 				j.Result = "cancelled"
 			}
 			err = errors.Join(err, s.save(j))
-			orphaned = append(orphaned, j.Name)
 		}
 	}
 	unlock()
-	for _, name := range orphaned {
-		s.kill(name) // what it left would run uncounted
-	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -243,6 +253,9 @@ func (s Store) tick() (more bool, err error) {
 	var jobs []*Job
 	for _, j := range all {
 		if j.live() && j.State != stateCopying {
+			if at, ok := s.frozen[j.Name]; ok {
+				j.Paused, j.PausedAt = true, at
+			}
 			jobs = append(jobs, &j)
 		}
 	}
@@ -274,10 +287,17 @@ func (s Store) tick() (more bool, err error) {
 			continue
 		}
 		var tree []Member
+		stray := false
 		for pid, p := range members(*j, s.resolved(*j), processes) {
 			counted[pid] = true
 			r.Used[j.Name] += p.Footprint
 			tree = append(tree, Member{pid, p.Start})
+			stray = stray || p.Stopped
+		}
+		// Stopped and not paused: a dispatcher died between the two, or could
+		// not write. It goes on, if it may.
+		if stray && !j.Paused && j.State == stateRunning && m.MayRun() {
+			s.signal(j.Name, syscall.SIGCONT)
 		}
 		if !j.legacy {
 			err = errors.Join(err, s.note(j.Name, tree, r.Used[j.Name]))
@@ -316,32 +336,40 @@ func (s Store) wait(name, why string) error {
 }
 
 func (s Store) apply(p plan, jobs []*Job, free int64) (err error) {
-	if j := p.Pause; j != nil {
+	if j := p.Pause; j != nil && !s.cancelled(j.Name) {
 		why := "there was not enough memory for all; it goes on by itself"
 		if free < diskShort {
 			why = "the jobs' disk is almost full; it goes on by itself when there is room"
 		}
-		// Written first: a paused job that nobody remembers would never go on.
+		// Stopped first: a disk that takes no writes is when this matters most.
+		s.stop(j.Name)
+		j.Paused = true
 		err = s.change(j.Name, func(x *Job) error {
 			if x.State == stateRunning {
 				x.Paused, x.Why, x.PausedAt = true, why, time.Now()
 			}
 			return nil
 		})
-		if err == nil {
-			s.stop(j.Name)
-			j.Paused = true
+		if err != nil && s.frozen != nil {
+			s.frozen[j.Name] = time.Now()
 		}
 	}
 	for _, j := range jobs {
-		if j.Paused && j != p.Resume {
-			s.stop(j.Name) // what started since
+		// What started since. Never one being cancelled: it must hear that.
+		if j.Paused && j != p.Resume && !s.cancelled(j.Name) {
+			s.stop(j.Name)
 		}
 	}
-	// The guard is asked again right before anything starts or goes on.
-	if j := p.Resume; j != nil && s.machine().MayRun() {
-		s.signal(j.Name, syscall.SIGCONT)
-		err = errors.Join(err, s.change(j.Name, func(x *Job) error { x.Paused, x.Why = false, ""; return nil }))
+	if j := p.Resume; j != nil {
+		processes := s.tree(j.Name)
+		// The guard is asked right before anything starts or goes on.
+		if s.machine().MayRun() {
+			for pid := range processes {
+				_ = syscall.Kill(pid, syscall.SIGCONT)
+			}
+			delete(s.frozen, j.Name)
+			err = errors.Join(err, s.change(j.Name, func(x *Job) error { x.Paused, x.Why = false, ""; return nil }))
+		}
 	}
 	for _, j := range p.Start {
 		if !s.machine().MayRun() {

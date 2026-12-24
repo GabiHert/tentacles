@@ -24,6 +24,7 @@ type Process struct {
 	Footprint            int64 // the memory it is charged for
 	Path, Cwd            string
 	Job                  string // the job its environment names
+	Stopped              bool
 }
 
 // Member is a process once seen as a job's.
@@ -56,6 +57,12 @@ func members(j Job, folder string, all []Process) map[int]Process {
 			root = false
 		}
 	}
+	// When the job's supervisor died before it could write the pid, the job's
+	// start stands for the start of its process.
+	since := j.PIDStart
+	if since == 0 && !j.Started.IsZero() {
+		since = j.Started.UnixMicro()
+	}
 	found := map[int]Process{}
 	self := os.Getpid()
 	for _, p := range all {
@@ -65,7 +72,7 @@ func members(j Job, folder string, all []Process) map[int]Process {
 		inGroup := root && p.PGID == j.PID && p.Start >= j.PIDStart
 		mine := root && (p.PID == j.PID || p.SID == j.PID && p.Start >= j.PIDStart) || inGroup ||
 			seen[Member{p.PID, p.Start}] || j.State != "" && p.Job == j.Name ||
-			p.PPID == 1 && j.PIDStart != 0 && p.Start >= j.PIDStart && under(p.Cwd, folder)
+			p.PPID == 1 && since != 0 && p.Start >= since && under(p.Cwd, folder)
 		if mine && (inGroup || !strings.HasPrefix(p.Path, shared)) {
 			found[p.PID] = p
 		}
