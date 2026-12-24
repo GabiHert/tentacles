@@ -3,7 +3,7 @@
 
 export type Mode = 'working' | 'maintenance' | 'stopped' | 'noanswer' | 'checking' | 'unprotected' | 'outdated' | 'keychanged';
 export type JobState = 'running' | 'cancelling' | 'cancelled' | 'succeeded' | 'failed' | 'interrupted';
-export type ExtensionState = 'unknown' | 'ok' | 'fails' | 'none' | 'checking' | 'installing';
+export type ExtensionState = 'unknown' | 'ok' | 'fails' | 'none' | 'checking' | 'installing' | 'stopped';
 export type Tab = 'overview' | 'jobs' | 'extensions' | 'settings';
 
 export interface State {
@@ -110,6 +110,7 @@ export type ErrorCode =
   | 'nofolder' | 'badpath' | 'missingpath' // project folder, file to bring back
   | 'badtoken' | 'badconfig'
   | 'expired' // the password of a setup is no longer held
+  | 'lidopen' // ending maintenance with the lid open needs a yes
   | 'failed'; // anything else: show the message
 
 export class ApiError extends Error {
@@ -121,7 +122,7 @@ export class ApiError extends Error {
 export interface Actions {
   refresh: { in: { mac?: string }; out: {} };
   pause: { in: { mac: string }; out: {} }; // maintenance for 1 hour
-  resume: { in: { mac: string }; out: {} }; // ends maintenance
+  resume: { in: { mac: string; confirmed?: boolean }; out: {} }; // ends maintenance
   output: { in: { mac: string; job: string }; out: { text: string } }; // the last 200 lines
   startJob: { in: { mac: string; folder: string; command: string }; out: { job: string } };
   cancelJob: { in: { mac: string; job: string }; out: {} };

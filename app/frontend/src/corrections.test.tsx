@@ -85,7 +85,7 @@ describe('a question ends with what it was about', () => {
     update.unmount();
 
     const install = win(one({ extensions: [extension('disk-limit', 'none')] }), { tab: 'extensions' });
-    await click('Install');
+    await click('Install Disk limit');
     await install.update(one({ extensions: [extension('disk-limit', 'ok')] }));
     gone();
   });

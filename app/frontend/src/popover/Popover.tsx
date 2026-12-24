@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Actions, Job, Mac, State } from '../api';
 import { useCall } from '../shared/context';
-import { errorText } from '../shared/errors';
+import { codeOf, errorText } from '../shared/errors';
 import { duration, percent, secondsBetween, size } from '../shared/format';
 import { dotted, look, tone, type Look } from '../shared/modes';
 import { Octo } from '../shared/Octo';
+import { stoppedOn, useStart, type Start } from '../shared/useStart';
 
 export interface PopoverInitial {
   /** The Mac whose card is open; '' for none. */
@@ -17,13 +18,15 @@ interface Question {
   kind: 'cancel' | 'resume';
   mac: string;
   job?: string;
+  /** The service said the lid is open, which the screen did not know. */
+  told?: boolean;
 }
 
 /** Whether what the question was about is still there. */
-function stands({ kind, mac, job }: Question, state: State): boolean {
+function stands({ kind, mac, job, told }: Question, state: State): boolean {
   const m = state.macs.find((x) => x.alias === mac);
   if (!m) return false;
-  if (kind === 'resume') return m.mode === 'maintenance' && !m.lidClosed;
+  if (kind === 'resume') return m.mode === 'maintenance' && (!!told || !m.lidClosed);
   return look(m, state).live && m.jobs[0]?.name === job && m.jobs[0]?.state === 'running';
 }
 
@@ -44,7 +47,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
   if (asked && !stands(asked, state)) setAsked(undefined);
   const [error, setError] = useState('');
   const [dismissed, setDismissed] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const height = useRef(0);
@@ -52,6 +55,18 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
   const run = <K extends keyof Actions>(action: K, input: Actions[K]['in'], mac?: Mac) => {
     setError('');
     call(action, input).catch((e) => setError(errorText(e, { mac: mac?.alias, user: mac?.user })));
+  };
+
+  const starts = useStart(state.macs, (e, mac) => setError(errorText(e, { mac: mac.alias, user: mac.user })));
+
+  // Sent without a yes while the lid looks closed: if it is open after all, ask.
+  const resume = (mac: Mac) => {
+    setError('');
+    call('resume', { mac: mac.alias }).catch((e) => {
+      if (codeOf(e) !== 'lidopen') return setError(errorText(e, { mac: mac.alias, user: mac.user }));
+      setOpen(mac.alias);
+      setAsked({ kind: 'resume', mac: mac.alias, told: true });
+    });
   };
 
   useLayoutEffect(() => {
@@ -72,12 +87,12 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
 
   if (!state.macs.length) {
     return (
-      <div className="pop-empty" ref={root}>
+      <main className="pop-empty" ref={root}>
         <Octo size={128} />
         <h1>No Macs yet</h1>
         <p>Borrow a Mac and send it your heavy jobs. It works only while its lid is closed and its charger is connected.</p>
         <button type="button" className="btn pri" onClick={() => run('openWindow', { view: 'setup' })}>Add a Mac</button>
-      </div>
+      </main>
     );
   }
 
@@ -94,7 +109,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
     : undefined;
 
   return (
-    <div className="popover" ref={root}>
+    <main className="popover" ref={root}>
       <header className="pop-head">
         <Octo size={44} />
         <div className="grow">
@@ -136,7 +151,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
                     </span>
                     <span className="pill">{l.label}</span>
                   </button>
-                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={asked?.mac === mac.alias ? asked.kind : ''} setConfirm={(kind) => setAsked(kind ? { kind, mac: mac.alias, job: mac.jobs[0]?.name } : undefined)} run={run} />}
+                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={asked?.mac === mac.alias ? asked.kind : ''} setConfirm={(kind) => setAsked(kind ? { kind, mac: mac.alias, job: mac.jobs[0]?.name } : undefined)} run={run} resume={resume} starts={starts} />}
                 </div>
               </div>
             );
@@ -147,7 +162,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
         <button type="button" className="btn pri" onClick={() => run('openWindow', { view: 'setup' })}>Add a Mac</button>
         <button type="button" className="btn" onClick={() => run('openWindow', { view: 'mac' })}>Open tentacles</button>
       </footer>
-    </div>
+    </main>
   );
 }
 
@@ -177,9 +192,11 @@ interface DetailsProps {
   confirm: string;
   setConfirm: (c: '' | 'cancel' | 'resume') => void;
   run: <K extends keyof Actions>(action: K, input: Actions[K]['in'], mac?: Mac) => void;
+  resume: (mac: Mac) => void;
+  starts: Start;
 }
 
-function Details({ mac, look: l, now, confirm, setConfirm, run }: DetailsProps) {
+function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts }: DetailsProps) {
   const job = l.live ? mac.jobs[0] : undefined;
   const busy = job?.state === 'running' || job?.state === 'cancelling';
   const stats = l.live ? mac.stats : undefined;
@@ -190,7 +207,7 @@ function Details({ mac, look: l, now, confirm, setConfirm, run }: DetailsProps) 
     confirm === 'cancel' && job?.state === 'running'
       ? { text: 'Cancel this job? Its output is kept.', keep: 'Keep running', label: 'Cancel job', yes: () => run('cancelJob', { mac: mac.alias, job: job.name }, mac) }
       : confirm === 'resume'
-        ? { text: `Its lid is open. Ending maintenance closes the session of the user ${mac.user} there, with any unsaved work.`, keep: 'Not now', label: 'End it', yes: () => run('resume', { mac: mac.alias }, mac) }
+        ? { text: `Its lid is open. Ending maintenance closes the session of the user ${mac.user} there, with any unsaved work.`, keep: 'Not now', label: 'End it', yes: () => run('resume', { mac: mac.alias, confirmed: true }, mac) }
         : undefined;
   if (asked) {
     box = (
@@ -205,14 +222,18 @@ function Details({ mac, look: l, now, confirm, setConfirm, run }: DetailsProps) 
   }
 
   const act: { label: string; go?: () => void } | undefined =
-    l.kind === 'maintenance' ? { label: 'End maintenance', go: () => (mac.lidClosed ? run('resume', { mac: mac.alias }, mac) : setConfirm('resume')) }
+    l.kind === 'maintenance' ? { label: 'End maintenance', go: () => (mac.lidClosed ? resume(mac) : setConfirm('resume')) }
     : l.live ? { label: 'Pause for 1 hour', go: () => run('pause', { mac: mac.alias }, mac) }
     : l.kind === 'noanswer' ? { label: 'Try again', go: () => run('refresh', { mac: mac.alias }, mac) }
     : l.kind === 'checking' ? { label: 'Checking' }
     : l.kind === 'noguard' ? { label: 'Repair', go: () => show({ view: 'mac', mac: mac.alias, tab: 'overview', dialog: 'repair' }) }
     : l.kind === 'outdated' ? { label: 'Update', go: () => show({ view: 'mac', mac: mac.alias, tab: 'overview' }) }
     : undefined;
-  const note = confirm && asked ? '' : l.kind === 'working' ? (busy ? 'Opening the lid stops everything at once.' : 'Ready for a job.') : l.text;
+  // Software the guard stopped matters more than the usual line.
+  const stopped = l.runs ? stoppedOn(mac) : [];
+  const broken = stopped.length === 1 ? `${stopped[0]!.title} is not running. Jobs that need it will fail.`
+    : stopped.length ? `${stopped.length} extensions are not running. Jobs that need them will fail.` : '';
+  const note = confirm && asked ? '' : broken ? broken : l.kind === 'working' ? (busy ? 'Opening the lid stops everything at once.' : 'Ready for a job.') : l.text;
 
   return (
     <div className="pop-body">
@@ -244,7 +265,15 @@ function Details({ mac, look: l, now, confirm, setConfirm, run }: DetailsProps) 
         </div>
       )}
       {box}
-      {note && <div className="pop-note">{note}</div>}
+      {note && !broken && <div className="pop-note">{note}</div>}
+      {note && broken && (
+        <div className="pop-note pop-broken">
+          <span className="grow">{note}</span>
+          <button type="button" className="pop-link" disabled={stopped.every((e) => starts.starting(mac, e))} onClick={() => starts.start(mac, stopped.map((e) => e.name))}>
+            Start again
+          </button>
+        </div>
+      )}
       {!asked && (
         <div className="pop-buttons">
           {act && <button type="button" className="btn act" disabled={!act.go} onClick={act.go}>{act.label}</button>}

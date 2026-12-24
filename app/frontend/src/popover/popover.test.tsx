@@ -36,7 +36,7 @@ describe('popover', () => {
     await click(/^bedroom/);
     await click('Try again');
     expect(p.calls.filter(([a]) => ['pause', 'resume', 'refresh'].includes(a))).toEqual([
-      ['pause', { mac: 'office' }], ['resume', { mac: 'office' }], ['resume', { mac: 'studio' }], ['refresh', { mac: 'bedroom' }],
+      ['pause', { mac: 'office' }], ['resume', { mac: 'office' }], ['resume', { mac: 'studio', confirmed: true }], ['refresh', { mac: 'bedroom' }],
     ]);
   });
 

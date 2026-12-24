@@ -3,7 +3,7 @@ import axe from 'axe-core';
 import { act, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import designText from './design-text.json';
-import { scenes } from './scenes';
+import { additions, scenes } from './scenes';
 
 /** Text and accessible names in document order, as scripts/design-text.mjs reads them. */
 function words(root: Element): string {
@@ -12,7 +12,8 @@ function words(root: Element): string {
     if (n.nodeType === 3) return void parts.push((n as Text).data);
     if (!(n instanceof Element)) return;
     const label = n.getAttribute('aria-label');
-    if (label) parts.push(label);
+    // A button with words may carry a longer name, which the design does not draw.
+    if (label && !(n instanceof HTMLButtonElement && n.textContent?.trim())) parts.push(label);
     if (n instanceof HTMLInputElement && n.type !== 'checkbox') parts.push(n.value);
     n.childNodes.forEach(walk);
   };
@@ -33,7 +34,7 @@ describe('scenes', () => {
 });
 
 describe('accessibility', () => {
-  it.each(scenes)('axe finds nothing serious in $name', async (scene) => {
+  it.each([...scenes, ...additions])('axe finds nothing serious in $name', async (scene) => {
     const { container } = render(scene.render());
     await act(async () => {});
     const found = await axe.run(container, { rules: { 'color-contrast': { enabled: false } } });

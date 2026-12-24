@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Mac, State } from '../api';
 import { look } from '../shared/modes';
 
-type Button = { label: string; go?: () => void };
+type Button = { label: string; go?: () => void; name?: string };
 
 interface App {
   name: string;
@@ -11,6 +11,10 @@ interface App {
   label?: string;
   buttons: Button[];
 }
+
+/** Both apps may offer these, so their names say which. */
+const rowName = (label: string, app: string) =>
+  label === 'Connect' || label === 'Disconnect' ? `${label} ${app}` : label === 'Look again' ? `Look for ${app} again` : undefined;
 
 /** How many of Claude's apps can use the Macs. */
 export function linked({ claude }: State): string {
@@ -63,9 +67,9 @@ function code(state: State, a: ClaudeActions): App {
 function there(mac: Mac, now: string, a: ClaudeActions): { text: string; button?: Button } {
   const { claudeInstalled: has, claudeSignedIn: signed } = mac;
   if (!look(mac, { now }).live) return { text: 'Shows up when that Mac answers' };
-  if (!has) return { text: signed ? 'Signed in, but Claude Code is not working there' : 'Claude Code is not installed there', button: { label: 'Install', go: () => a.install(mac.alias) } };
+  if (!has) return { text: signed ? 'Signed in, but Claude Code is not working there' : 'Claude Code is not installed there', button: { label: 'Install', name: `Install Claude Code on ${mac.alias}`, go: () => a.install(mac.alias) } };
   if (signed) return { text: 'Signed in' };
-  return { text: 'Installed, not signed in', button: { label: 'Sign in', go: () => a.signIn(mac.alias) } };
+  return { text: 'Installed, not signed in', button: { label: 'Sign in', name: `Sign in on ${mac.alias}`, go: () => a.signIn(mac.alias) } };
 }
 
 export function ClaudePage({ state, actions }: { state: State; actions: ClaudeActions }) {
@@ -100,7 +104,7 @@ export function ClaudePage({ state, actions }: { state: State; actions: ClaudeAc
                 </div>
                 <span className={app.warn ? 'c-amber' : 'c-ink'}>{app.label}</span>
                 {app.buttons.map((b) => (
-                  <button type="button" className="btn" key={b.label} disabled={!b.go} onClick={b.go}>{b.label}</button>
+                  <button type="button" className="btn" key={b.label} disabled={!b.go} onClick={b.go} aria-label={rowName(b.label, app.name)}>{b.label}</button>
                 ))}
               </div>
             ))}
@@ -118,7 +122,7 @@ export function ClaudePage({ state, actions }: { state: State; actions: ClaudeAc
                     <div>{mac.alias}</div>
                     <div>{row.text}</div>
                   </div>
-                  {row.button && <button type="button" className="btn" onClick={row.button.go}>{row.button.label}</button>}
+                  {row.button && <button type="button" className="btn" aria-label={row.button.name} onClick={row.button.go}>{row.button.label}</button>}
                 </div>
               );
             })}

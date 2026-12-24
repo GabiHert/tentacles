@@ -18,7 +18,7 @@ function Meter({ label, value, sub, history }: { label: string; value: string; s
   return (
     <section className="card meter">
       <div>
-        <h3>{label}</h3>
+        <h2>{label}</h2>
         <span>{value}</span>
         <span>{sub}</span>
       </div>

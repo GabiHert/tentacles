@@ -3,7 +3,7 @@
 .log { padding: 12px 14px; border-radius: 8px; background: var(--dark); font: 400 12.5px/1.6 var(--mono); color: var(--log); white-space: pre-wrap; overflow-wrap: anywhere; }
 .job-log { max-height: 320px; box-sizing: border-box; overflow-y: auto; }
 
-nav { flex: 1 1 230px; max-width: 100%; box-sizing: border-box; padding: 22px 14px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.window > nav { flex: 1 1 230px; max-width: 100%; box-sizing: border-box; padding: 22px 14px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 16px; }
 .brand span { font: 600 19px/1.45 var(--head); }
 .side-item { min-height: 52px; padding: 8px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
@@ -18,12 +18,12 @@ nav { flex: 1 1 230px; max-width: 100%; box-sizing: border-box; padding: 22px 14
 .side-claude > :first-child { display: block; }
 .btn.add { margin-top: 10px; min-height: 38px; }
 
-main { flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 24px 28px 32px; }
-main > header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
-main > header h1, .claude h1 { font: 600 30px/1.1 var(--head); }
-main > header .pill { padding: 3px 11px; font-size: 13px; }
+.window > main { flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 24px 28px 32px; }
+.window > main > header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.window > main > header h1, .claude h1 { font: 600 30px/1.1 var(--head); }
+.window > main > header .pill { padding: 3px 11px; font-size: 13px; }
 .address { flex: 1 1 180px; color: var(--mute); }
-main > header h1, .address, .job-head > div, .side-mac > :last-child { min-width: 0; overflow-wrap: anywhere; }
+.window > main > header h1, .address, .job-head > div, .side-mac > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 18px 0 20px; border-bottom: 1px solid var(--line); }
 .tabs button { min-height: 42px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--mute); font: 600 14px var(--ui); cursor: pointer; }
 .tabs button[aria-pressed='true'] { border-bottom-color: var(--coral); color: var(--ink); }
@@ -41,7 +41,7 @@ main > header h1, .address, .job-head > div, .side-mac > :last-child { min-width
 .meters { display: flex; flex-wrap: wrap; gap: 16px; }
 .meter { flex: 1 1 300px; min-width: 0; padding: 16px 18px 18px; }
 .meter > div:first-child { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
-.meter h3 { font-size: 13px; font-weight: 600; color: var(--mute); flex-grow: 1; }
+.meter h2 { font-size: 13px; font-weight: 600; color: var(--mute); flex-grow: 1; }
 .meter > div:first-child > span:nth-of-type(1) { font: 600 24px/1.45 var(--head); }
 .meter > div:first-child > span:nth-of-type(2) { color: var(--mute); font-size: 13px; }
 .meter svg { display: block; width: 100%; height: 96px; border-bottom: 1px solid var(--line); }
@@ -52,11 +52,11 @@ main > header h1, .address, .job-head > div, .side-mac > :last-child { min-width
 .jobcard { padding: 16px 18px; }
 .job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .job-head > div { flex: 1 1 260px; min-width: 0; }
-.job-head h3 { font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
+.job-head h2 { font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
 .job-head > div > div { color: var(--mute); font-size: 13px; }
 .job-head > div > div span { font-weight: 600; }
 .nothing { padding: 28px 18px; text-align: center; }
-.nothing h3 { margin-bottom: 4px; font: 600 18px/1.45 var(--head); }
+.nothing h2 { margin-bottom: 4px; font: 600 18px/1.45 var(--head); }
 .nothing p { color: var(--mute); }
 
 .jobs-table { max-height: 360px; overflow: auto; }
@@ -79,13 +79,13 @@ main > header h1, .address, .job-head > div, .side-mac > :last-child { min-width
 .ext { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .ext-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
 .ext-row > div:first-child { flex: 1 1 250px; min-width: 0; }
-.ext-row h3 { font: 600 17px/1.45 var(--head); }
+.ext-row h2 { font: 600 17px/1.45 var(--head); }
 .ext-row > div:first-child > div { color: var(--mute); font-size: 13px; }
 .ext-state { font-size: 13px; font-weight: 600; }
 .ext-row .btn { min-width: 112px; }
 .ext-own { padding: 16px 18px; border-radius: 12px; border: 1px dashed var(--edge); display: flex; align-items: center; gap: 12px; }
 .ext-own > div { flex-grow: 1; }
-.ext-own h3 { font-size: 15px; font-weight: 600; }
+.ext-own h2 { font-size: 15px; font-weight: 600; }
 .ext-own > div > div { color: var(--mute); font-size: 13px; }
 
 .claude > p { margin: 6px 0 14px; color: var(--mute); max-width: 760px; text-wrap: pretty; }

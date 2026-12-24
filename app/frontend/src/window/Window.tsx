@@ -2,9 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { Job, State, Tab } from '../api';
 import { Setup, type SetupInitial } from '../setup/Setup';
 import { useCall } from '../shared/context';
-import { errorText } from '../shared/errors';
+import { codeOf, errorText } from '../shared/errors';
 import { look, tone } from '../shared/modes';
 import { Octo } from '../shared/Octo';
+import { stoppedOn, useStart } from '../shared/useStart';
 import { ClaudePage, linked, type ClaudeActions } from './claude';
 import { DialogView, isOver, useDialog, type DialogState } from './dialogs';
 import { Extensions } from './extensions';
@@ -39,6 +40,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const userOf = useCallback((name: string) => ({ mac: name, user: state.macs.find((m) => m.alias === name)?.user }), [state.macs]);
   const dialogs = useDialog(initial.dialog, setToast, userOf);
   const { dialog, ask, run } = dialogs;
+  const starts = useStart(state.macs, (e, m) => setToast(errorText(e, { mac: m.alias, user: m.user })));
 
   const l = mac && look(mac, state);
   const running = mac?.jobs.find(isRunning);
@@ -120,6 +122,12 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
     install: (name) => { setAlias(name); setTab('extensions'); setView('mac'); },
   };
   const edge = l?.warn ? 'banner warn' : 'banner';
+  const stopped = l?.runs && mac ? stoppedOn(mac) : [];
+  // Sent without a yes while the lid looks closed: if it is open after all, ask.
+  const resume = (name: string) => void call('resume', { mac: name }).catch((e) => {
+    if (codeOf(e) === 'lidopen') ask({ kind: 'resume', mac: name, told: true });
+    else setToast(errorText(e, userOf(name)));
+  });
   const act = () => {
     if (l!.kind === 'noguard') password('repair');
     else if (l!.kind === 'outdated') password('update');
@@ -167,7 +175,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
               {l.live && (
                 <button type="button" className="btn" onClick={() => {
                   if (l.kind !== 'maintenance') direct({ action: 'pause', input: { mac: mac.alias } });
-                  else if (mac.lidClosed) direct({ action: 'resume', input: { mac: mac.alias } });
+                  else if (mac.lidClosed) resume(mac.alias);
                   else ask({ kind: 'resume', mac: mac.alias });
                 }}>
                   {l.kind === 'maintenance' ? 'End maintenance' : 'Pause for 1 hour'}
@@ -187,6 +195,17 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
                   <div>{l.text}</div>
                 </div>
                 {l.action && <button type="button" className="btn" onClick={act}>{l.action}</button>}
+              </div>
+            )}
+            {tab === 'overview' && stopped.length > 0 && (
+              <div className="banner warn" role="status">
+                <div>
+                  <div>{stopped.length === 1 ? `${stopped[0]!.title} is not running on ${mac.alias}` : `${stopped.length} extensions are not running on ${mac.alias}`}</div>
+                  <div>The guard stopped it with everything else. Jobs that need it will fail.</div>
+                </div>
+                <button type="button" className="btn" disabled={stopped.every((e) => starts.starting(mac, e))} onClick={() => starts.start(mac, stopped.map((e) => e.name))}>
+                  Start again
+                </button>
               </div>
             )}
             <div className="panel">
@@ -217,7 +236,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
                 </div>
               )}
               {tab === 'extensions' && (
-                <Extensions mac={mac} now={state.now} toast={setToast} install={password} create={() => ask({ kind: 'create', mac: mac.alias })} />
+                <Extensions mac={mac} now={state.now} toast={setToast} starts={starts} install={password} create={() => ask({ kind: 'create', mac: mac.alias })} />
               )}
               {tab === 'settings' && (
                 <Settings

@@ -188,3 +188,12 @@ const setups: Scene[] = [
 ];
 
 export const scenes: Scene[] = [...popovers, ...windows, ...setups, scene('Controls', 1100, 460, state(), <Controls />)];
+
+// Additions to the design: software the guard stopped. No board to compare with.
+const stoppedOffice = office({ extensions: extensions('stopped', 'ok', 'ok', 'ok') });
+
+export const additions: Scene[] = [
+  overview('AddedWinStopped', stoppedOffice),
+  extTab('AddedExtStopped', stoppedOffice),
+  pop('AddedPopStopped', popState(popOffice({ extensions: stoppedOffice.extensions }))),
+];

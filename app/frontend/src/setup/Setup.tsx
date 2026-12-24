@@ -269,7 +269,7 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
     : '';
 
   return (
-    <div className="setup">
+    <main className="setup">
       <div className="setup-n">Add a Mac, step {n} of 4</div>
       <div className="setup-body">
         <div className="setup-title">
@@ -359,6 +359,6 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

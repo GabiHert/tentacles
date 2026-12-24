@@ -18,6 +18,8 @@ export interface DialogState {
   /** What a password is for: an extension's name, 'update' or 'repair'. */
   target?: string;
   job?: string;
+  /** The service said the lid is open, which the screen did not know. */
+  told?: boolean;
   check?: boolean;
   /** What is under way, in words. */
   busy?: string;
@@ -47,7 +49,7 @@ export function isOver(d: DialogState, mac: Mac | undefined, now: string): boole
     case 'cancel': return job?.state !== 'running';
     case 'pull': return !job;
     case 'clean': return !live || !mac.jobs.length;
-    case 'resume': return mac.mode !== 'maintenance' || mac.lidClosed;
+    case 'resume': return mac.mode !== 'maintenance' || (!d.told && mac.lidClosed);
     case 'password': {
       // Once sent, the answer decides.
       if (d.pending) return false;
@@ -207,7 +209,7 @@ export function DialogView({ dialogs, state, mac, job, toast, started }: Props) 
           title: 'End maintenance now?',
           text: `The lid of ${alias} is open. Everything the user ${user} has open there closes, with any unsaved work.`,
           no: 'Not now', yes: 'End maintenance',
-          go: () => { shut(); run({ action: 'resume', input: { mac: alias } }, alias); },
+          go: () => { shut(); run({ action: 'resume', input: { mac: alias, confirmed: true } }, alias); },
         };
       case 'password': {
         const target = d.target!;

@@ -28,7 +28,7 @@ function took(job: Job, now: string): string {
 export function Nothing({ title, text }: { title: string; text: string }) {
   return (
     <section className="card nothing">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       <p>{text}</p>
     </section>
   );
@@ -69,7 +69,7 @@ export function JobCard({ job, now, output, canRun, cancel, pull, again }: CardP
     <section className="card jobcard">
       <div className="job-head">
         <div>
-          <h3 className="mono" id={id}>{job.command}</h3>
+          <h2 className="mono" id={id}>{job.command}</h2>
           <div>
             {job.project}, <span className={color}>{result}</span>{time && ` ${before} ${time}`}
           </div>

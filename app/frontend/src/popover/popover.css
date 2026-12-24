@@ -39,6 +39,8 @@
 .pop-confirm > div, .pop-buttons { display: flex; gap: 8px; }
 .pop-confirm .btn, .pop-buttons .btn, .pop-foot .btn { flex: 1; box-sizing: border-box; }
 .pop-note { font-size: 12.5px; color: var(--mute); }
+.pop-broken { display: flex; align-items: center; gap: 12px; }
+.pop-broken .pop-link:disabled { opacity: 0.5; cursor: default; }
 .pop-buttons .btn.act { flex: 1 0 auto; padding: 0 10px; white-space: nowrap; }
 .pop-buttons .btn.act:disabled { opacity: 0.6; }
 .pop-foot { display: flex; gap: 8px; padding-top: 14px; }
