@@ -2,7 +2,7 @@
 // the names equal.
 
 export type Mode = 'working' | 'maintenance' | 'stopped' | 'noanswer' | 'checking' | 'unprotected' | 'outdated' | 'keychanged';
-export type JobState = 'running' | 'cancelling' | 'cancelled' | 'succeeded' | 'failed' | 'interrupted';
+export type JobState = 'running' | 'cancelling' | 'cancelled' | 'succeeded' | 'failed' | 'interrupted' | 'waiting' | 'paused';
 export type ExtensionState = 'unknown' | 'ok' | 'fails' | 'none' | 'checking' | 'installing' | 'stopped';
 export type Tab = 'overview' | 'jobs' | 'extensions' | 'settings';
 
@@ -76,9 +76,12 @@ export interface Job {
   state: JobState;
   exitCode: number;
   cause?: 'lid' | 'charger';
-  started: string;
+  started: string; // empty while waiting
   ended?: string;
   folder?: string;
+  why?: string; // why it waits or is paused: a sentence without its full stop, shown as is
+  queued?: string;
+  ownFolder?: boolean; // its results are in a copy of its own
 }
 
 export interface Extension {
@@ -124,7 +127,8 @@ export interface Actions {
   pause: { in: { mac: string }; out: {} }; // maintenance for 1 hour
   resume: { in: { mac: string; confirmed?: boolean }; out: {} }; // ends maintenance
   output: { in: { mac: string; job: string }; out: { text: string } }; // the last 200 lines
-  startJob: { in: { mac: string; folder: string; command: string }; out: { job: string } };
+  // A job that does not fit waits its turn: state and why say so.
+  startJob: { in: { mac: string; folder: string; command: string; memoryGB?: number }; out: { job: string; state: JobState; why?: string } };
   cancelJob: { in: { mac: string; job: string }; out: {} };
   pull: { in: { mac: string; job: string; folder: string; path: string }; out: { folder: string } };
   cleanJobs: { in: { mac: string; projects: boolean }; out: {} };
