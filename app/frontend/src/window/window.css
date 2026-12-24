@@ -23,6 +23,7 @@ main > header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 1
 main > header h1, .claude h1 { font: 600 30px/1.1 var(--head); }
 main > header .pill { padding: 3px 11px; font-size: 13px; }
 .address { flex: 1 1 180px; color: var(--mute); }
+main > header h1, .address, .job-head > div, .side-mac > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 18px 0 20px; border-bottom: 1px solid var(--line); }
 .tabs button { min-height: 42px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--mute); font: 600 14px var(--ui); cursor: pointer; }
 .tabs button[aria-pressed='true'] { border-bottom-color: var(--coral); color: var(--ink); }
@@ -58,14 +59,14 @@ main > header .pill { padding: 3px 11px; font-size: 13px; }
 .nothing h3 { margin-bottom: 4px; font: 600 18px/1.45 var(--head); }
 .nothing p { color: var(--mute); }
 
-.jobs-table { overflow-x: auto; }
-.jobs-table table { width: 100%; min-width: 620px; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.jobs-table { max-height: 360px; overflow: auto; }
+.jobs-table table { table-layout: fixed; width: 100%; min-width: 620px; border-collapse: separate; border-spacing: 0; font-size: 14px; }
 .jobs-table thead th { padding: 11px 18px; text-align: left; font-size: 13px; font-weight: 600; color: var(--mute); }
 .jobs-table thead th:nth-child(1) { width: 42%; }
 .jobs-table thead th:nth-child(2) { width: 18%; }
 .jobs-table thead th:nth-child(3) { width: 25%; }
 .jobs-table thead th:nth-child(4) { width: 15%; }
-.jobs-table tbody th, .jobs-table td { padding: 6px 18px; border-top: 1px solid var(--line); text-align: left; font-weight: 400; }
+.jobs-table tbody th, .jobs-table td { overflow-wrap: anywhere; padding: 6px 18px; border-top: 1px solid var(--line); text-align: left; font-weight: 400; }
 .jobs-table td.c-amber, .jobs-table td.c-ink, .jobs-table td.c-coral, .jobs-table td:nth-child(3) { font-weight: 600; }
 .jobs-table tbody tr:hover > * { background: var(--row-over); }
 .jobs-table tbody tr.on > * { background: var(--raise); }

@@ -31,6 +31,7 @@
 .pop-job { padding-top: 12px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
 .pop-cmd { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pop-result { font-size: 12.5px; }
+.pop-name, .pop-result, .pop-note { overflow-wrap: anywhere; }
 .pop-link { padding: 0; border: 0; background: none; color: var(--coral); font: 600 13px/1.45 var(--ui); cursor: pointer; }
 .pop-link.cancel { min-height: 30px; padding: 0 2px; line-height: normal; }
 .pop-confirm { padding: 10px 12px; border-radius: 10px; background: var(--dark); display: flex; flex-direction: column; gap: 8px; }

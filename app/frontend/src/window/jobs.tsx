@@ -19,7 +19,11 @@ export function outcome(job: Job): { result: string; color: string; before: stri
   }
 }
 
-const took = (job: Job, now: string) => duration(secondsBetween(job.started, job.ended ?? now));
+/** Empty when the job stopped and nothing says when. */
+function took(job: Job, now: string): string {
+  const end = job.ended ?? (isRunning(job) ? now : undefined);
+  return end ? duration(secondsBetween(job.started, end)) : '';
+}
 
 export function Nothing({ title, text }: { title: string; text: string }) {
   return (
@@ -39,7 +43,7 @@ function Log({ text, label }: { text: string; label: string }) {
   }, [text]);
   return (
     <div
-      className="log job-log" role="log" aria-labelledby={label} tabIndex={0} ref={box}
+      className="log job-log" role="log" aria-live="off" aria-labelledby={label} tabIndex={0} ref={box}
       onScroll={() => { const b = box.current!; follow.current = b.scrollTop + b.clientHeight >= b.scrollHeight - 4; }}
     >
       {text}
@@ -60,13 +64,14 @@ interface CardProps {
 export function JobCard({ job, now, output, canRun, cancel, pull, again }: CardProps) {
   const id = useId();
   const { result, color, before } = outcome(job);
+  const time = took(job, now);
   return (
     <section className="card jobcard">
       <div className="job-head">
         <div>
           <h3 className="mono" id={id}>{job.command}</h3>
           <div>
-            {job.project}, <span className={color}>{result}</span> {before} {took(job, now)}
+            {job.project}, <span className={color}>{result}</span>{time && ` ${before} ${time}`}
           </div>
         </div>
         {job.state === 'running' && <button type="button" className="btn" onClick={cancel}>Cancel job</button>}

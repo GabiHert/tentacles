@@ -46,4 +46,4 @@ export const percent = (used: number, total: number) => (total > 0 ? Math.min(10
 
 export const stripAnsi = (text: string) =>
   // eslint-disable-next-line no-control-regex
-  text.replace(/\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-_])/g, '');
+  text.replace(/\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[ -/]*[0-~])/g, '');

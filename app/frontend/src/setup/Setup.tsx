@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ErrorCode, Setup as SetupState, State } from '../api';
 import { useCall } from '../shared/context';
 import { codeOf, errorText } from '../shared/errors';
+import { stripAnsi } from '../shared/format';
 import { Octo } from '../shared/Octo';
 
 export interface SetupInitial {
@@ -100,6 +101,10 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
   const [connecting, setConnecting] = useState(!!initial.connecting);
   const [picks, setPicks] = useState<Record<string, boolean>>({});
   const [skipped, setSkipped] = useState(false);
+  // The request under way, and whether the last one has ended.
+  const [pending, setPending] = useState<'prepare' | 'install'>();
+  const [ended, setEnded] = useState(false);
+  const [retype, setRetype] = useState(false);
   // Stop and Back make a late answer of the earlier request count for nothing.
   const attempt = useRef(0);
 
@@ -111,20 +116,35 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
 
   const items = setup?.items ?? [];
   const failed = items.some((i) => i.state === 'failed');
-  const step = skipped ? 'done' : setup?.step ?? 'address';
+  const reported = skipped ? 'done' : setup?.step ?? 'address';
+  // An expired password is typed again, where it was first typed.
+  const step = retype && ['preparing', 'software', 'installing'].includes(reported) ? 'verify' : reported;
   const at = step === 'address' && connecting ? 'connecting' : step;
   const user = setup?.user ?? (address.includes('@') ? address.split('@')[0]! : 'jobs');
   const host = setup?.address ?? address.slice(address.indexOf('@') + 1);
   const name = setup?.alias ?? alias;
 
-  const send = (action: () => Promise<unknown>) => {
+  const send = (action: () => Promise<unknown>, kind?: 'prepare' | 'install') => {
     const mine = ++attempt.current;
+    const over = () => {
+      setConnecting(false);
+      setPending(undefined);
+    };
     setError(undefined);
+    setEnded(false);
+    setPending(kind);
     return action().then(
-      () => { if (mine === attempt.current) setConnecting(false); },
+      () => {
+        if (mine !== attempt.current) return;
+        over();
+        setEnded(true);
+      },
       (e) => {
         if (mine !== attempt.current) return;
-        setConnecting(false);
+        over();
+        // Busy means the work goes on.
+        setEnded(codeOf(e) !== 'busy');
+        setRetype(codeOf(e) === 'expired');
         setError({ code: codeOf(e), words: errorText(e, { mac: name, user }) });
       },
     );
@@ -140,14 +160,17 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
     setPassword('');
     setError(undefined);
     setSkipped(false);
+    setPending(undefined);
+    setRetype(false);
     void call('setupStop', {}).catch(() => {});
   };
   // An empty password means the one the app still holds for this setup.
   const prepare = (pw: string) => {
     setPassword('');
-    void send(() => call('setupPrepare', { password: pw }));
+    setRetype(false);
+    void send(() => call('setupPrepare', { password: pw }), 'prepare');
   };
-  const install = (extensions: string[]) => void send(() => call('setupInstall', { extensions }));
+  const install = (extensions: string[]) => void send(() => call('setupInstall', { extensions }), 'install');
   const finish = (view: 'mac' | 'claude') => {
     void call('setupFinish', {}).catch(() => {});
     onDone(view, name);
@@ -170,6 +193,21 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
     return () => document.removeEventListener('keydown', key);
   });
 
+  // An error belongs to its step: none follows the setup forward.
+  useEffect(() => {
+    if (step === 'software' || step === 'done') setError(undefined);
+  }, [step]);
+
+  // A new step takes the focus, so VoiceOver reads its title.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shownStep = at === 'connecting' ? 'address' : at;
+  const lastStep = useRef(shownStep);
+  useEffect(() => {
+    if (lastStep.current === shownStep) return;
+    lastStep.current = shownStep;
+    heading.current?.focus();
+  }, [shownStep]);
+
   const addressStep = at === 'address' || at === 'connecting';
   const confirm = at === 'verify';
   const running = at === 'preparing' || at === 'installing';
@@ -183,13 +221,14 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
     ? { title: `The key of ${host} changed`, text: 'This happens when macOS was reinstalled there. It also happens when another computer is posing as that Mac. Ask its owner before going on.' }
     : !error || fieldError ? undefined
     : code === 'unreachable' ? { title: `${host} did not answer`, text: `Check that it is awake, on this network, and that Remote Login is on for ${user}.` }
+    : code === 'expired' ? { title: 'The password is not kept for long. Type it again.', text: '' }
     : code === 'password' ? { title: 'That password was refused', text: `Check the password, and that Remote Login allows the user ${user}.` }
     : code === 'notadmin' ? { title: `${user} is not an administrator there`, text: 'In Users & Groups on that Mac, allow this user to administer it. Then try again.' }
     : failed ? undefined
     : { title: error.words, text: '' };
 
   const why = (error_: string | undefined, detail: string | undefined) =>
-    error_ === 'connection' ? dropped : error_ === 'download' ? download : detail || 'Something went wrong.';
+    error_ === 'connection' ? dropped : error_ === 'download' ? download : stripAnsi(detail ?? '') || 'Something went wrong.';
 
   const rows: Row[] | undefined =
     at === 'preparing' ? basics.map((id) => {
@@ -205,18 +244,21 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
       { key: 'claude', text: 'Claude Code on your Mac can send it jobs', state: 'done' },
     ] : undefined;
 
-  const stopped = failed || (!!error && running);
+  // Stopping ends the whole setup, so nothing is offered while a part still goes.
+  const going = items.some((i) => i.state === 'working' || (i.state === 'waiting' && !ended));
+  const stopped = running && !going && (failed || !!error);
   const next: { label: string; off?: boolean; go: () => void } | undefined =
     addressStep ? { label: at === 'connecting' ? 'Connecting' : code === 'unreachable' ? 'Try again' : 'Connect', off: at === 'connecting' || !address || !alias, go: connect }
-    : confirm ? { label: 'Trust and prepare', off: !password, go: () => prepare(password) }
-    : at === 'preparing' && stopped ? { label: 'Try again', go: () => prepare('') }
-    : at === 'software' ? { label: picked.length ? 'Install and finish' : 'Finish without software', go: () => install(picked) }
-    : at === 'installing' && stopped ? { label: 'Try again', go: () => install(items.map((i) => i.id).filter((id) => !basics.includes(id))) }
+    : confirm ? { label: 'Trust and prepare', off: !password || pending === 'prepare', go: () => prepare(password) }
+    : at === 'preparing' && stopped ? { label: 'Try again', off: pending === 'prepare', go: () => prepare('') }
+    : at === 'software' ? { label: picked.length ? 'Install and finish' : 'Finish without software', off: pending === 'install', go: () => install(picked) }
+    : at === 'installing' && stopped ? { label: 'Try again', off: pending === 'install', go: () => install(items.map((i) => i.id).filter((id) => !basics.includes(id))) }
     : undefined;
   const back = confirm ? { label: 'Back', go: reset }
     : at === 'changed' ? { label: 'Use another address', go: reset }
     : at === 'connecting' ? { label: 'Stop', go: reset }
     : at === 'address' && leave ? { label: 'Cancel', go: leave }
+    : at === 'preparing' && stopped && onLeave ? { label: 'Cancel', go: () => { reset(); onLeave(); } }
     : at === 'installing' && stopped ? { label: 'Finish without it', go: () => setSkipped(true) }
     : undefined;
 
@@ -232,7 +274,7 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
       <div className="setup-body">
         <div className="setup-title">
           {at === 'done' && <Octo size={84} />}
-          <h1>{title}</h1>
+          <h1 ref={heading} tabIndex={-1}>{title}</h1>
         </div>
         {lead && <p className="setup-lead">{lead}</p>}
         {box && (

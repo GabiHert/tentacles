@@ -6,6 +6,8 @@ export interface Context {
   user?: string;
   path?: string;
   project?: string;
+  /** The action was starting a job. */
+  starting?: boolean;
 }
 
 export function errorText(error: unknown, c: Context = {}): string {
@@ -14,7 +16,7 @@ export function errorText(error: unknown, c: Context = {}): string {
     case 'password': return `That password is not right for the user ${c.user}.`;
     case 'notadmin': return `${c.user} is not an administrator there. In Users & Groups on that Mac, allow this user to administer it. Then try again.`;
     case 'connection': return `The connection to ${c.mac} dropped. Try again.`;
-    case 'busy': return `A job is already running on ${c.mac}.`;
+    case 'busy': return c.starting ? `A job is already running on ${c.mac}.` : (error as Error).message;
     case 'blocked': return `${c.mac} cannot take jobs now.`;
     case 'nofolder': return 'There is no such folder on your Mac.';
     case 'badpath': return 'Use a path inside the project, such as dist or model.pt.';

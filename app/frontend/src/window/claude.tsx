@@ -22,7 +22,8 @@ export interface ClaudeActions {
   connect: () => void;
   disconnect: () => void;
   repair: () => void;
-  restart: () => void;
+  /** Resolves when Claude Desktop has restarted. */
+  restart: () => Promise<unknown>;
   /** Resolves when the test is over. */
   test: () => Promise<unknown>;
   showFile: () => void;
@@ -34,13 +35,13 @@ export interface ClaudeActions {
   install: (mac: string) => void;
 }
 
-function desktop(state: State, a: ClaudeActions, testing: boolean, test: () => void): App {
+function desktop(state: State, a: ClaudeActions, testing: boolean, test: () => void, restart?: () => void): App {
   const name = 'Claude Desktop';
   const connect: Button = { label: 'Connect', go: a.connect };
   const disconnect: Button = { label: 'Disconnect', go: a.disconnect };
   switch (testing ? 'testing' : state.claude.desktop) {
     case 'off': return { name, text: 'Adds an MCP server to its configuration', buttons: [connect] };
-    case 'restart': return { name, text: 'Restart Claude Desktop to finish. A chat that is answering stops.', warn: true, label: 'Almost there', buttons: [{ label: 'Restart Claude', go: a.restart }] };
+    case 'restart': return { name, text: 'Restart Claude Desktop to finish. A chat that is answering stops.', warn: true, label: 'Almost there', buttons: [{ label: 'Restart Claude', go: restart }] };
     case 'on': return { name, text: 'It can use your Macs from any chat', label: 'Connected', buttons: [{ label: 'Test', go: test }, disconnect] };
     case 'testing': return { name, text: 'Starting the MCP server and asking for your Macs', label: 'Testing', buttons: [{ label: 'Test' }, { label: 'Disconnect' }] };
     case 'moved': return { name, text: 'It points to an older copy of tentacles that is gone', warn: true, label: 'Broken', buttons: [{ label: 'Repair', go: a.repair }] };
@@ -73,8 +74,13 @@ export function ClaudePage({ state, actions }: { state: State; actions: ClaudeAc
     setTesting(true);
     void actions.test().finally(() => setTesting(false));
   };
+  const [restarting, setRestarting] = useState(false);
+  const restart = () => {
+    setRestarting(true);
+    void actions.restart().finally(() => setRestarting(false));
+  };
   const apps: App[] = [
-    desktop(state, actions, testing, test),
+    desktop(state, actions, testing, test, restarting ? undefined : restart),
     code(state, actions),
     { name: 'Another app', text: 'Any app that supports MCP servers on your Mac', buttons: [{ label: 'Show configuration', go: actions.other }] },
   ];

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { Extension, Mac } from '../api';
 import { useCall } from '../shared/context';
 import { errorText } from '../shared/errors';
+import { stripAnsi } from '../shared/format';
 import { look } from '../shared/modes';
 import { Nothing } from './jobs';
 
@@ -54,7 +55,7 @@ export function Extensions({ mac, now, install, create, toast }: Props) {
                 {h.action}
               </button>
             </div>
-            {log && <div className="log">{log}</div>}
+            {log && <div className="log">{stripAnsi(log)}</div>}
           </section>
         );
       })}

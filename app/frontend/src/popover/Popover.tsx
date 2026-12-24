@@ -12,6 +12,21 @@ export interface PopoverInitial {
   confirm?: 'cancel' | 'resume';
 }
 
+/** A question, and the Mac and job it was asked about. */
+interface Question {
+  kind: 'cancel' | 'resume';
+  mac: string;
+  job?: string;
+}
+
+/** Whether what the question was about is still there. */
+function stands({ kind, mac, job }: Question, state: State): boolean {
+  const m = state.macs.find((x) => x.alias === mac);
+  if (!m) return false;
+  if (kind === 'resume') return m.mode === 'maintenance' && !m.lidClosed;
+  return look(m, state).live && m.jobs[0]?.name === job && m.jobs[0]?.state === 'running';
+}
+
 /** 420 to 640, following the content. */
 const clamp = (h: number) => Math.min(640, Math.max(420, Math.ceil(h)));
 
@@ -21,7 +36,12 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
   // Until the person picks one, the default Mac is open.
   const [chosen, setOpen] = useState(initial.open);
   const open = chosen ?? first?.alias;
-  const [confirm, setConfirm] = useState(initial.confirm ?? '');
+  const [asked, setAsked] = useState<Question | undefined>(() => {
+    const mac = state.macs.find((m) => m.alias === (initial.open ?? first?.alias));
+    return initial.confirm && mac ? { kind: initial.confirm, mac: mac.alias, job: mac.jobs[0]?.name } : undefined;
+  });
+  // Dropped for good, so it cannot come back about something else.
+  if (asked && !stands(asked, state)) setAsked(undefined);
   const [error, setError] = useState('');
   const [dismissed, setDismissed] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -39,7 +59,8 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
     const next = clamp(natural);
     if (next !== height.current) {
       height.current = next;
-      run('popoverHeight', { height: next });
+      // Not through run(), which would clear the error this height makes room for.
+      call('popoverHeight', { height: next }).catch(() => {});
     }
   });
 
@@ -108,14 +129,14 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
                   <div className={i === state.macs.length - 1 ? 'pop-stem last' : 'pop-stem'} />
                 </div>
                 <div className={isOpen ? 'pop-card open' : 'pop-card'}>
-                  <button type="button" className="pop-pick" aria-expanded={isOpen} onClick={() => { setOpen(isOpen ? '' : mac.alias); setConfirm(''); }}>
+                  <button type="button" className="pop-pick" aria-expanded={isOpen} onClick={() => { setOpen(isOpen ? '' : mac.alias); setAsked(undefined); }}>
                     <span className="pop-name">
                       <span>{mac.alias}</span>
                       <span>{l.why}</span>
                     </span>
                     <span className="pill">{l.label}</span>
                   </button>
-                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={confirm} setConfirm={setConfirm} run={run} />}
+                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={asked?.mac === mac.alias ? asked.kind : ''} setConfirm={(kind) => setAsked(kind ? { kind, mac: mac.alias, job: mac.jobs[0]?.name } : undefined)} run={run} />}
                 </div>
               </div>
             );
@@ -131,15 +152,19 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
 }
 
 function jobLine(job: Job, now: string): { text: string; color: string } {
-  const time = duration(secondsBetween(job.started, job.ended ?? now));
+  const going = job.state === 'running' || job.state === 'cancelling';
+  const end = job.ended ?? (going ? now : undefined);
+  const time = end ? duration(secondsBetween(job.started, end)) : '';
+  const took = (word: string) => (time ? ` ${word} ${time}` : '');
   switch (job.state) {
     case 'running': return { text: `${job.project}, running for ${time}`, color: 'c-mute' };
     case 'cancelling': return { text: 'Cancelling', color: 'c-mute' };
-    case 'cancelled': return { text: `${job.project}, cancelled after ${time}`, color: 'c-mute' };
-    case 'succeeded': return { text: `${job.project}, succeeded in ${time}`, color: 'c-ink' };
+    case 'cancelled': return { text: `${job.project}, cancelled${took('after')}`, color: 'c-mute' };
+    case 'succeeded': return { text: `${job.project}, succeeded${took('in')}`, color: 'c-ink' };
     case 'failed': return { text: `${job.project}, failed with exit code ${job.exitCode}`, color: 'c-amber' };
     case 'interrupted': return {
-      text: job.cause === 'lid' ? `Stopped after ${time}, when the lid opened` : job.cause === 'charger' ? 'Stopped, charger out' : 'Stopped',
+      text: job.cause === 'lid' ? (time ? `Stopped after ${time}, when the lid opened` : 'Stopped, lid opened')
+        : job.cause === 'charger' ? 'Stopped, charger out' : 'Stopped',
       color: 'c-amber',
     };
   }

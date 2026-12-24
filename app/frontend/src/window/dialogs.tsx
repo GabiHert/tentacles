@@ -4,6 +4,7 @@ import type { Actions, Job, Mac, State } from '../api';
 import { useCall } from '../shared/context';
 import { Dialog } from '../shared/Dialog';
 import { codeOf, errorText } from '../shared/errors';
+import { look } from '../shared/modes';
 import { extensionTitle } from './extensions';
 
 export type DialogKind = 'newjob' | 'cancel' | 'clean' | 'pull' | 'resume' | 'password' | 'create' | 'remove' | 'connect' | 'disconnect' | 'other' | 'token';
@@ -34,6 +35,29 @@ interface Send<K extends keyof Actions> {
   /** The words for a failure, when they differ from the usual ones. */
   words?: (error: unknown) => string;
   done?: (result: Actions[K]['out']) => void;
+}
+
+/** Whether what the dialog was asked about is over, so it must not stay. */
+export function isOver(d: DialogState, mac: Mac | undefined, now: string): boolean {
+  if (!d.mac) return false;
+  if (!mac) return true;
+  const job = mac.jobs.find((j) => j.name === d.job);
+  const live = look(mac, { now }).live;
+  switch (d.kind) {
+    case 'cancel': return job?.state !== 'running';
+    case 'pull': return !job;
+    case 'clean': return !live || !mac.jobs.length;
+    case 'resume': return mac.mode !== 'maintenance' || mac.lidClosed;
+    case 'password': {
+      // Once sent, the answer decides.
+      if (d.pending) return false;
+      if (d.target === 'repair') return mac.mode !== 'unprotected';
+      if (d.target === 'update') return mac.mode !== 'outdated' && mac.versionState !== 'old' && mac.versionState !== 'failed';
+      const state = mac.extensions.find((e) => e.name === d.target)?.state;
+      return !look(mac, { now }).runs || !state || state === 'ok' || state === 'installing';
+    }
+    default: return false;
+  }
 }
 
 /** The open dialog, and the actions that run behind it. */
@@ -135,7 +159,7 @@ export function DialogView({ dialogs, state, mac, job, toast, started }: Props) 
             action: 'startJob',
             input: { mac: alias, folder: v.folder!, command: v.cmd! },
             busy: `Copying ${project} to ${alias}`,
-            words: (e) => (codeOf(e) === 'connection' ? 'The connection dropped while copying. Nothing was started.' : errorText(e, { mac: alias, user })),
+            words: (e) => (codeOf(e) === 'connection' ? 'The connection dropped while copying. Nothing was started.' : errorText(e, { mac: alias, user, starting: true })),
             done: (r) => { started(r.job); toast(`Job started on ${alias}`); },
           }),
         };

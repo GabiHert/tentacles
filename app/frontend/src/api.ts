@@ -109,6 +109,7 @@ export type ErrorCode =
   | 'blocked' // the Mac is stopped or unprotected
   | 'nofolder' | 'badpath' | 'missingpath' // project folder, file to bring back
   | 'badtoken' | 'badconfig'
+  | 'expired' // the password of a setup is no longer held
   | 'failed'; // anything else: show the message
 
 export class ApiError extends Error {

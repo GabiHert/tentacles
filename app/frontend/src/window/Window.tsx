@@ -6,7 +6,7 @@ import { errorText } from '../shared/errors';
 import { look, tone } from '../shared/modes';
 import { Octo } from '../shared/Octo';
 import { ClaudePage, linked, type ClaudeActions } from './claude';
-import { DialogView, useDialog, type DialogState } from './dialogs';
+import { DialogView, isOver, useDialog, type DialogState } from './dialogs';
 import { Extensions } from './extensions';
 import { isRunning, JobCard, JobTable, Nothing } from './jobs';
 import { Numbers } from './overview';
@@ -51,6 +51,10 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
 
   const password = (target: string, name = mac!.alias) => ask({ kind: 'password', mac: name, target, values: { pw: '' } });
   const again = (name: string, job?: Job) => ask({ kind: 'newjob', mac: name, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
+
+  useLayoutEffect(() => {
+    if (dialog && isOver(dialog, dialogMac, state.now)) dialogs.shut();
+  });
 
   // A click in the popover or on a notification says where to go.
   const followed = useRef(0);
@@ -99,7 +103,10 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
     connect: () => ask({ kind: 'connect' }),
     disconnect: () => ask({ kind: 'disconnect' }),
     repair: () => direct({ action: 'connectDesktop', input: {} }),
-    restart: () => direct({ action: 'restartDesktop', input: {}, done: () => setToast('Claude Desktop can use your Macs') }),
+    restart: () => call('restartDesktop', {}).then(
+      () => setToast('Claude Desktop can use your Macs'),
+      (e) => setToast(errorText(e)),
+    ),
     test: () => call('testDesktop', {}).then(
       ({ macs }) => setToast(`The MCP server answered with ${macs} ${macs === 1 ? 'Mac' : 'Macs'}`),
       (e) => setToast(errorText(e)),
