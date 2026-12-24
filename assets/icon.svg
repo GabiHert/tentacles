@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Polvo segurando MacBooks fechados">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2b53"/><stop offset="1" stop-color="#0c1230"/></linearGradient>
+    <linearGradient id="skin" gradientUnits="userSpaceOnUse" x1="0" y1="90" x2="0" y2="450"><stop offset="0" stop-color="#ff8a6b"/><stop offset="1" stop-color="#e8486b"/></linearGradient>
+    <g id="mac"><rect x="-46" y="-9" width="92" height="11" rx="5" fill="#eef1f7"/><rect x="-46" y="3" width="92" height="8" rx="4" fill="#aab3c7"/><rect x="-10" y="3" width="20" height="3" rx="1.5" fill="#7d879f"/></g>
+  </defs>
+  <rect width="512" height="512" rx="114" fill="url(#bg)"/>
+  <g fill="none" stroke="url(#skin)" stroke-width="34" stroke-linecap="round">
+    <path d="M190 268C150 330 84 318 84 262C84 236 92 222 92 204"/>
+    <path d="M322 268C362 330 428 318 428 262C428 236 420 222 420 204"/>
+    <path d="M206 290C196 372 150 392 112 372"/>
+    <path d="M306 290C316 372 362 392 400 372"/>
+    <path d="M236 296C238 360 226 398 196 424"/>
+    <path d="M276 296C274 360 286 398 316 424"/>
+  </g>
+  <path d="M256 92C334 92 370 146 370 206C370 262 338 316 256 316C174 316 142 262 142 206C142 146 178 92 256 92Z" fill="url(#skin)"/>
+  <ellipse cx="212" cy="138" rx="30" ry="15" fill="#fff" opacity=".28" transform="rotate(-28 212 138)"/>
+  <circle cx="214" cy="220" r="25" fill="#fff"/><circle cx="298" cy="220" r="25" fill="#fff"/>
+  <circle cx="219" cy="223" r="12" fill="#0c1230"/><circle cx="293" cy="223" r="12" fill="#0c1230"/>
+  <path d="M236 264Q256 280 276 264" fill="none" stroke="#0c1230" stroke-width="8" stroke-linecap="round"/>
+  <use href="#mac" x="92" y="180"/><use href="#mac" x="420" y="180"/>
+</svg>

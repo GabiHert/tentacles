@@ -1,0 +1,358 @@
+// Command tentacles turns borrowed Macs into extensions of your own. Each one
+// works only while its lid is closed and its charger is connected.
+package main
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"tentacles/internal/ctl"
+	"tentacles/internal/daemon"
+	"tentacles/internal/install"
+	"tentacles/internal/macs"
+	"tentacles/internal/remote"
+)
+
+const usage = `uso: tentacles [-m apelido] <comando>
+
+Sem -m, o comando vai para o Mac padrão.
+
+Macs emprestados:
+  add <apelido> <usuario@mac>     cadastra um Mac e instala o skill do Claude Code
+  macs                            lista os Macs e o modo de cada um
+  use <apelido>                   escolhe o Mac padrão
+  remove <apelido>                tira um Mac da lista
+  deploy                          instala lá esta versão do tentacles (pede a senha)
+
+Jobs:
+  run --image <img> -- <comando>  copia a pasta atual e roda o comando lá
+  jobs                            lista os jobs
+  logs [-f] [job]                 mostra a saída (sem nome, a do último job)
+  cancel <job>                    mata um job
+  pull <caminho>                  traz um resultado do projeto de volta
+  clean                           apaga jobs terminados e imagens sem uso
+  claude <argumentos>             roda o Claude Code lá e devolve JSON
+
+Vigilância:
+  on                              religa a vigilância
+  off                             manutenção por 1 hora: nada morre com a tampa aberta
+  status                          mostra o modo, a tampa e o carregador
+
+No Mac emprestado, com sudo:
+  install --user <usuário dos jobs>
+  uninstall
+`
+
+//go:embed skill/SKILL.md
+var skill []byte
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "tentacles:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	alias := ""
+	if len(args) > 0 && args[0] == "-m" {
+		if len(args) < 3 {
+			return errors.New("uso: tentacles -m <apelido> <comando>")
+		}
+		alias, args = args[1], args[2:]
+	}
+	if len(args) == 0 {
+		fmt.Print(usage)
+		return nil
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "on", "off", "status":
+		if len(rest) != 0 {
+			return errors.New("argumento a mais")
+		}
+		return control(alias, cmd)
+	case "run", "jobs", "logs", "cancel", "pull", "clean", "claude", "deploy":
+		h, err := findMac(alias)
+		if err != nil {
+			return err
+		}
+		return runRemote(h, cmd, rest)
+	}
+	if alias != "" {
+		return fmt.Errorf("-m não vale para %s", cmd)
+	}
+	switch cmd {
+	case "add", "macs", "use", "remove":
+		return manage(cmd, rest)
+	case "daemon":
+		return runDaemon(rest)
+	case "install":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		name := fs.String("user", "", "usuário dos jobs")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if err := install.Install(*name); err != nil {
+			return err
+		}
+		fmt.Println("instalado, em manutenção por 1 hora")
+		return nil
+	case "uninstall":
+		if err := install.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Println("removido, sono de volta ao normal")
+		return nil
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+		return nil
+	}
+	return fmt.Errorf("comando desconhecido: %s", cmd)
+}
+
+// control talks to the daemon on this Mac, or to a borrowed one over SSH.
+func control(alias, cmd string) error {
+	if alias == "" {
+		if _, err := os.Stat(ctl.Socket); err == nil {
+			s, err := ctl.Call(ctl.Socket, cmd)
+			if err != nil {
+				return err
+			}
+			printStatus(s)
+			return nil
+		}
+		if os.Getenv("SSH_CONNECTION") != "" {
+			return errors.New("o daemon não está rodando neste Mac")
+		}
+	}
+	h, err := findMac(alias)
+	if err != nil {
+		return err
+	}
+	return h.Control(cmd)
+}
+
+func findMac(alias string) (remote.Host, error) {
+	path, err := macs.DefaultPath()
+	if err != nil {
+		return "", err
+	}
+	l, err := macs.Load(path)
+	if err != nil {
+		return "", err
+	}
+	return l.Get(alias)
+}
+
+// manage changes or shows the list of borrowed Macs.
+func manage(cmd string, args []string) error {
+	path, err := macs.DefaultPath()
+	if err != nil {
+		return err
+	}
+	l, err := macs.Load(path)
+	if err != nil {
+		return err
+	}
+	want := map[string]int{"add": 2, "macs": 0, "use": 1, "remove": 1}[cmd]
+	if len(args) != want {
+		return fmt.Errorf("tentacles %s precisa de %d argumento(s)", cmd, want)
+	}
+	switch cmd {
+	case "macs":
+		return listMacs(l)
+	case "add":
+		err = l.Add(args[0], args[1])
+	case "use":
+		err = l.Use(args[0])
+	case "remove":
+		err = l.Remove(args[0])
+	}
+	if err != nil {
+		return err
+	}
+	if err := l.Save(path); err != nil {
+		return err
+	}
+	if cmd != "add" {
+		return nil
+	}
+	p, err := installSkill()
+	if err != nil {
+		return err
+	}
+	fmt.Println("skill instalado:", p)
+	fmt.Printf("%s: %s\n", args[0], l.Macs[args[0]].Mode())
+	return nil
+}
+
+func listMacs(l *macs.List) error {
+	aliases := l.Aliases()
+	if len(aliases) == 0 {
+		_, err := l.Get("")
+		return err
+	}
+	modes := make([]string, len(aliases))
+	var wg sync.WaitGroup
+	for i, a := range aliases {
+		wg.Go(func() { modes[i] = l.Macs[a].Mode() })
+	}
+	wg.Wait()
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "MAC\tMODO\tENDEREÇO")
+	for i, a := range aliases {
+		name := a
+		if a == l.Default {
+			name += " (padrão)"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", name, modes[i], l.Macs[a])
+	}
+	return w.Flush()
+}
+
+func installSkill() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(home, ".claude", "skills", "tentacles", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return "", err
+	}
+	return p, os.WriteFile(p, skill, 0o644)
+}
+
+func runRemote(h remote.Host, cmd string, args []string) error {
+	switch cmd {
+	case "run":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		image := fs.String("image", "", "imagem do container, como node:22")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if *image == "" || strings.HasPrefix(*image, "-") || fs.NArg() == 0 {
+			return errors.New("uso: tentacles run --image node:22 -- npm test")
+		}
+		return h.Run(*image, fs.Args())
+	case "logs":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		follow := fs.Bool("f", false, "acompanha até o fim")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() > 1 {
+			return errors.New("uso: tentacles logs [-f] [job]")
+		}
+		return h.Logs(fs.Arg(0), *follow)
+	case "cancel", "pull":
+		if len(args) != 1 {
+			return fmt.Errorf("tentacles %s precisa de um argumento", cmd)
+		}
+		if cmd == "cancel" {
+			return h.Cancel(args[0])
+		}
+		return h.Pull(args[0])
+	case "claude":
+		if len(args) == 0 {
+			return errors.New(`uso: tentacles claude "o que fazer"`)
+		}
+		return h.Claude(args)
+	}
+	if len(args) != 0 {
+		return errors.New("argumento a mais")
+	}
+	switch cmd {
+	case "jobs":
+		return h.Jobs()
+	case "clean":
+		return h.Clean()
+	}
+	if err := h.Deploy(); err != nil {
+		return err
+	}
+	fmt.Println("com a tampa fechada, volte a trabalhar com: tentacles on")
+	return nil
+}
+
+func printStatus(s daemon.Status) {
+	yes := func(b bool, t, f string) string {
+		if b {
+			return t
+		}
+		return f
+	}
+	fmt.Printf("modo: %s\ntampa: %s\nenergia: %s\n", s.Mode,
+		yes(s.LidClosed, "fechada", "aberta"), yes(s.OnAC, "tomada", "bateria"))
+	if !s.MaintenanceUntil.IsZero() {
+		fmt.Printf("manutenção até: %s\n", s.MaintenanceUntil.Local().Format("15:04"))
+	}
+	if s.SensorError != "" {
+		fmt.Printf("sensores: %s\n", s.SensorError)
+	}
+}
+
+func runDaemon(args []string) error {
+	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+	name := fs.String("user", "", "usuário dos jobs")
+	dry := fs.Bool("dry-run", false, "só registra o que faria")
+	socket := fs.String("socket", ctl.Socket, "caminho do socket")
+	statePath := fs.String("state", install.StatePath, "arquivo de estado")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	u, err := user.Lookup(*name)
+	if err != nil {
+		return err
+	}
+	uid, err := strconv.Atoi(u.Uid)
+	if err != nil {
+		return err
+	}
+	if uid == 0 {
+		return errors.New("o usuário dos jobs não pode ser o root")
+	}
+	if !*dry && os.Geteuid() != 0 {
+		return errors.New("o daemon precisa de root")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	mac := daemon.Mac{UID: uid, Self: self}
+	var sys daemon.System = mac
+	if *dry {
+		sys = &daemon.DryRun{Mac: mac}
+	}
+	d := &daemon.Daemon{Sys: sys, StatePath: *statePath, Now: time.Now}
+	if err := d.Load(); err != nil {
+		// Protecting the owner matters more than remembering maintenance.
+		log.Printf("estado ignorado: %v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	if l, err := ctl.Listen(*socket, uid); err != nil {
+		log.Printf("sem socket, o comando tentacles não vai funcionar: %v", err)
+	} else {
+		defer l.Close()
+		go ctl.Serve(l, d)
+	}
+	log.Printf("vigiando os processos de %s", *name)
+	d.Run(ctx)
+	return nil
+}
