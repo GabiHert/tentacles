@@ -3,6 +3,7 @@
 package menubar
 
 /*
+#cgo CFLAGS: -DTENTACLES_SELFTEST
 #include <stdlib.h>
 #include "menubar.h"
 */

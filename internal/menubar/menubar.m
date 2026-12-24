@@ -310,6 +310,8 @@ void mbSetPopoverHeight(int height) {
 	});
 }
 
+#ifdef TENTACLES_SELFTEST // set by selftest.go, never in a normal build
+
 // mbSnapshot saves what the icon, the popover and the window show, without
 // the screen recording permission.
 static void savePNG(NSBitmapImageRep *r, NSString *path) {
@@ -349,3 +351,5 @@ char *mbRunJS(int popover, const char *script) {
 	dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
 	return out ?: strdup("no answer");
 }
+
+#endif
