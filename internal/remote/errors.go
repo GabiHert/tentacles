@@ -14,6 +14,7 @@ var (
 	ErrKeyChanged   = errors.New("the SSH key of that Mac is not the one this Mac trusts")
 	ErrTooOld       = errors.New("tentacles on that Mac is too old to report: run tentacles deploy")
 	ErrNotInstalled = errors.New("tentacles is not installed on that Mac")
+	ErrLidOpen      = errors.New("the lid of that Mac may be open")
 	ErrBusy         = errors.New("a job is already running on that Mac")
 	ErrBlocked      = errors.New("that Mac cannot take jobs now")
 	ErrKeyOnly      = errors.New("that Mac answered, but it only lets in keys it already knows")

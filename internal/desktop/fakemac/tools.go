@@ -277,6 +277,16 @@ func (w *World) ssh(args []string) int {
 		}
 		return 0
 	case "off", "on":
+		if len(f) > 2 { // on --if-closed
+			if m.TooOld {
+				return say(1, "tentacles: too many arguments")
+			}
+			if s := m.Report.Status; s == nil {
+				return say(1, "tentacles: the daemon did not answer")
+			} else if !s.LidClosed || s.SensorError != "" {
+				return say(report.LidOpenExit, "tentacles: the lid is open, or cannot be read")
+			}
+		}
 		return w.control(addr, f[1])
 	case "job":
 		return w.job(addr, m, f[2:])

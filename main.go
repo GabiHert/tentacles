@@ -99,8 +99,16 @@ func main() {
 	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "tentacles:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitCode tells the app, over SSH, a refusal apart from a failure.
+func exitCode(err error) int {
+	if errors.Is(err, ctl.ErrLidOpen) {
+		return report.LidOpenExit
+	}
+	return 1
 }
 
 func run(args []string) error {
@@ -118,6 +126,16 @@ func run(args []string) error {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "on", "off", "status":
+		// Sent by the app, not typed by a person, and so not in the usage: it
+		// ends maintenance only if the lid is closed. Older versions refuse
+		// the argument and change nothing.
+		if cmd == "on" && alias == "" && len(rest) == 1 && rest[0] == "--if-closed" {
+			s, err := ctl.Call(daemonSocket, "on-if-closed")
+			if err == nil {
+				printStatus(s)
+			}
+			return err
+		}
 		if len(rest) != 0 {
 			return errors.New("too many arguments")
 		}

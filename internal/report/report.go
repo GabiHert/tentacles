@@ -36,6 +36,10 @@ type Stats struct {
 	MemoryHistory []float64 `json:"memory_history"`
 }
 
+// LidOpenExit is how "tentacles on --if-closed" ends when the lid may be open
+// and nothing was changed.
+const LidOpenExit = 3
+
 // MaxStops is how many stops the daemon keeps.
 const MaxStops = 20
 

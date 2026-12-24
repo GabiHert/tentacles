@@ -14,6 +14,7 @@ import (
 	"time"
 
 	homedir "tentacles/internal/home"
+	"tentacles/internal/report"
 )
 
 // SSH sessions do not load the shell profile, so paths are absolute.
@@ -122,6 +123,22 @@ func (r Client) Control(ctx context.Context, cmd string) error {
 	c := r.ssh(ctx, tentaclesBin+" "+cmd)
 	c.Stdout = r.Out
 	return r.relay(c)
+}
+
+// OnIfClosed is Control "on" for someone who is not there: the daemon of that
+// Mac ends maintenance only if its lid is closed. ErrLidOpen means it may be
+// open, and that nothing changed.
+func (r Client) OnIfClosed(ctx context.Context) error {
+	errOut := &tail{max: 64 << 10}
+	c := r.ssh(ctx, tentaclesBin+" on --if-closed")
+	c.Stdout, c.Stderr = r.Out, errOut
+	err := c.Run()
+	r.print(errOut.String())
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == report.LidOpenExit {
+		return failure(ErrLidOpen, lastLine(errOut.String()))
+	}
+	return classify(err, errOut.String())
 }
 
 // Mode is a short description of whether that Mac can take jobs now.

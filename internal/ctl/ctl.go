@@ -18,8 +18,12 @@ import (
 
 const Socket = "/var/run/tentacles.sock"
 
+// ErrLidOpen is how "on-if-closed" answers when it changed nothing.
+var ErrLidOpen = daemon.ErrLidOpen
+
 type Handler interface {
 	On() (daemon.Status, error)
+	OnIfClosed() (daemon.Status, error)
 	Off() (daemon.Status, error)
 	Status() (daemon.Status, error)
 }
@@ -74,6 +78,9 @@ func handle(c net.Conn, h Handler) {
 	case "on":
 		log.Print("command: on")
 		s, err = h.On()
+	case "on-if-closed":
+		log.Print("command: on if closed")
+		s, err = h.OnIfClosed()
 	case "off":
 		log.Print("command: off")
 		s, err = h.Off()
@@ -102,6 +109,9 @@ func Call(path, cmd string) (daemon.Status, error) {
 	var r response
 	if err := json.NewDecoder(c).Decode(&r); err != nil {
 		return daemon.Status{}, err
+	}
+	if r.Error == ErrLidOpen.Error() {
+		return r.Status, ErrLidOpen
 	}
 	if r.Error != "" {
 		return r.Status, errors.New(r.Error)

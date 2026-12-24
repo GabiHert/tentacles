@@ -272,8 +272,9 @@ func (s *Service) control(alias, cmd string) error {
 var errLidOpen = fail("lidopen", "That Mac may have its lid open: ending maintenance would stop everything there.")
 
 // resume ends maintenance, which on a Mac with its lid open kills its owner's
-// session. The last poll may be old, so the Mac is asked now; one that cannot
-// be asked may have it open. confirmed is the person's yes to that question.
+// session. What was last heard may be old, so unless the person already said
+// yes, the daemon there looks at the lid as it ends it. Anything that keeps
+// that from being done may hide an open lid, except not reaching the Mac.
 func (s *Service) resume(in struct {
 	Mac       string
 	Confirmed bool
@@ -286,11 +287,16 @@ func (s *Service) resume(in struct {
 		return err
 	}
 	err = s.short(m, func(ctx context.Context) error {
-		r, err := s.client(m).Report(ctx)
-		if err != nil || r.Status == nil || !r.Status.LidClosed {
-			return errLidOpen
+		err := s.client(m).OnIfClosed(ctx)
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return remote.ErrNoAnswer
+		case errors.Is(err, remote.ErrNoAnswer) && !errors.Is(err, remote.ErrKeyChanged):
+			return err
 		}
-		return s.client(m).Control(ctx, "on")
+		return errLidOpen
 	})
 	s.after(m) // shows what was found
 	return err

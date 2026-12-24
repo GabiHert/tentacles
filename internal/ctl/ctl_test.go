@@ -1,6 +1,7 @@
 package ctl
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,10 @@ func (h *handler) Off() (daemon.Status, error) {
 	return daemon.Status{Mode: policy.Maintenance}, nil
 }
 func (h *handler) Status() (daemon.Status, error) { return daemon.Status{}, nil }
+func (h *handler) OnIfClosed() (daemon.Status, error) {
+	h.last = "on-if-closed"
+	return daemon.Status{Mode: policy.Maintenance}, daemon.ErrLidOpen
+}
 
 func TestRoundTrip(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "tentacles") // socket paths have a short limit
@@ -42,7 +47,10 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil || s.Mode != policy.Maintenance || h.last != "off" {
 		t.Fatal(s, err, h.last)
 	}
-	if _, err := Call(path, "rm"); err == nil {
-		t.Fatal("unknown command accepted")
+	if _, err := Call(path, "rm"); err == nil || errors.Is(err, ErrLidOpen) {
+		t.Fatal("unknown command:", err)
+	}
+	if _, err := Call(path, "on-if-closed"); !errors.Is(err, ErrLidOpen) || h.last != "on-if-closed" {
+		t.Fatal(err, h.last)
 	}
 }

@@ -177,7 +177,11 @@ func (d *Daemon) Tick() {
 }
 
 func (d *Daemon) tick() {
-	r, err := d.Sys.Read()
+	d.act(d.Sys.Read())
+}
+
+// act does what the rules say about one reading. mu is held.
+func (d *Daemon) act(r sensors.Reading, err error) {
 	if err != nil {
 		d.failures++
 		d.status.SensorError = err.Error()
@@ -254,6 +258,26 @@ func (d *Daemon) Off() (Status, error) {
 	d.setMaintenance(d.Now().Add(policy.MaxMaintenance))
 	d.tick()
 	err := d.flush()
+	return d.snapshot(), err
+}
+
+// ErrLidOpen is why maintenance was not ended: the lid is open, or the
+// sensors could not say.
+var ErrLidOpen = errors.New("the lid is open, or cannot be read")
+
+// OnIfClosed is On for someone who is not at the Mac: it ends maintenance only
+// if the lid is closed, and acts on the very reading that said so, so that no
+// jobs are killed by it. Otherwise it changes nothing.
+func (d *Daemon) OnIfClosed() (Status, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r, err := d.Sys.Read()
+	if err != nil || !r.LidClosed {
+		return d.snapshot(), ErrLidOpen
+	}
+	d.setMaintenance(time.Time{})
+	d.act(r, nil)
+	err = d.flush()
 	return d.snapshot(), err
 }
 
