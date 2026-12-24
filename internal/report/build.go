@@ -128,7 +128,8 @@ func describe(j jobs.Job, stops []Stop, known bool) Job {
 				return out
 			}
 		}
-		if forgotten(j.Ended) {
+		// An exit of 137 is the job's own answer: only a stop in sight changes it.
+		if j.Result == "killed" && forgotten(j.Ended) {
 			out.State, out.ExitCode = "interrupted", 0
 		}
 	case j.Result == "interrupted": // no one saw it end

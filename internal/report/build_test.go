@@ -159,7 +159,8 @@ func TestJobsOlderThanTheStops(t *testing.T) {
 	home := t.TempDir()
 	job(t, home, "killed", "killed", 50, 101)
 	job(t, home, "lost", "", 60, 0)
-	job(t, home, "recent", "killed", 3000, 3050) // well within what is kept
+	job(t, home, "137", "failed (exit code 137)", 50, 102) // the job's own answer
+	job(t, home, "recent", "killed", 3000, 3050)           // well within what is kept
 	stops := func(n int) func() (report.Status, error) {
 		var all []report.Stop
 		for i := range n {
@@ -169,18 +170,18 @@ func TestJobsOlderThanTheStops(t *testing.T) {
 		return func() (report.Status, error) { return report.Status{Stops: all}, nil }
 	}
 	got := ends(t, home, stops(20))
-	if got["killed"] != "interrupted 0 lid 101" {
-		t.Error(got["killed"])
+	if got["killed"] != "interrupted 0 lid 101" || got["137"] != "interrupted 0 lid 102" {
+		t.Error(got["killed"], got["137"])
 	}
 	for _, n := range []int{21, 25} {
 		got = ends(t, home, stops(n))
-		want := map[string]string{"killed": "interrupted 0  101", "lost": "interrupted 0  ", "recent": "failed 137  3050"}
+		want := map[string]string{"killed": "interrupted 0  101", "lost": "interrupted 0  ", "137": "failed 137  102", "recent": "failed 137  3050"}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%d stops: got %v, want %v", n, got, want)
 		}
 	}
 	got = ends(t, home, func() (report.Status, error) { return report.Status{}, errors.New("no daemon") })
-	want := map[string]string{"killed": "interrupted 0  101", "lost": "interrupted 0  ", "recent": "interrupted 0  3050"}
+	want := map[string]string{"killed": "interrupted 0  101", "lost": "interrupted 0  ", "137": "failed 137  102", "recent": "interrupted 0  3050"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("no daemon: got %v, want %v", got, want)
 	}

@@ -40,6 +40,8 @@ func Percent(a, b Ticks) float64 {
 // Sampler keeps the history. Sample is not safe to call from two goroutines.
 type Sampler struct {
 	Home string // the job user's
+	// OnBattery, when set, says whether to leave the disk walk for later.
+	OnBattery func() bool
 
 	now    func() time.Time
 	wait   func() // between the two readings of the first sample
@@ -142,7 +144,9 @@ func (s *Sampler) jobDisk(now time.Time) (used, limit int64) {
 	// Adding up files can take long, so it runs aside and now and then.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.walking && (s.walkedAt.IsZero() || now.Sub(s.walkedAt) >= walkEvery) {
+	due := s.walkedAt.IsZero() || now.Sub(s.walkedAt) >= walkEvery
+	// On battery it waits, and the last figure stands.
+	if !s.walking && due && (s.OnBattery == nil || !s.OnBattery()) {
 		s.walking, s.walkedAt = true, now
 		s.walks.Go(func() { s.walk(dir) })
 	}

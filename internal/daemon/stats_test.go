@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,28 +184,66 @@ func TestOldStateFileLoads(t *testing.T) {
 	}
 }
 
-// The stop is written down after the jobs die, so a slow disk costs nothing.
+// Writing the state comes after everything that protects the owner: a slow
+// disk must delay neither the kill nor giving sleep back.
 type saveOrder struct {
 	fake
-	state string
-	t     *testing.T
+	path, before string
+	t            *testing.T
 }
 
-func (s *saveOrder) KillJobs() (int, error) {
-	if b, _ := os.ReadFile(s.state); len(b) > 0 {
-		s.t.Error("saved before killing:", string(b))
+func (s *saveOrder) unsaved(what string) {
+	if b, _ := os.ReadFile(s.path); string(b) != s.before {
+		s.t.Error("saved before", what, string(b))
 	}
-	return 0, nil
 }
+func (s *saveOrder) KillJobs() (int, error) { s.unsaved("killing"); return s.fake.KillJobs() }
+func (s *saveOrder) SetSleepDisabled(on bool) error {
+	s.unsaved("giving sleep back")
+	return s.fake.SetSleepDisabled(on)
+}
+func (s *saveOrder) SleepNow() error { s.unsaved("sleeping"); return s.fake.SleepNow() }
 
-func TestKillComesBeforeSaving(t *testing.T) {
+func TestSavingComesLast(t *testing.T) {
 	d, _, now := setup(t)
-	sys := &saveOrder{state: d.StatePath, t: t}
+	sys := &saveOrder{path: d.StatePath, t: t}
 	d.Sys = sys
+	// each runs one change that saves, from a lid closed Mac on its charger.
+	each := func(what string, change func()) {
+		t.Helper()
+		sys.r = sensors.Reading{LidClosed: true, OnAC: true, SleepDisabled: true}
+		d.Tick()
+		b, _ := os.ReadFile(d.StatePath)
+		sys.before, sys.calls = string(b), nil
+		change()
+		sys.expect(t, "kill", "sleep on", "sleep now")
+		if b, _ := os.ReadFile(d.StatePath); string(b) == sys.before {
+			t.Error(what, "was not saved")
+		}
+		sys.before = ""
+		os.Remove(d.StatePath)
+	}
+	unplug := func() {
+		*now = now.Add(time.Minute)
+		sys.r.OnAC = false
+	}
+	each("a stop", func() { unplug(); d.Tick() })
+	each("on", func() {
+		unplug()
+		if _, err := d.On(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// Maintenance running out is saved too.
 	sys.r = sensors.Reading{LidClosed: true, OnAC: true, SleepDisabled: true}
+	d.Off()
+	b, _ := os.ReadFile(d.StatePath)
+	sys.before, sys.calls = string(b), nil
+	*now = now.Add(2 * time.Hour)
+	sys.r.OnAC = false
 	d.Tick()
-	step(d, &sys.fake, now, false, true)
-	if b, _ := os.ReadFile(d.StatePath); len(b) == 0 {
-		t.Fatal("not saved")
+	sys.expect(t, "kill", "sleep on", "sleep now")
+	if b, _ := os.ReadFile(d.StatePath); strings.Contains(string(b), "maintenance_until") {
+		t.Error("the end of maintenance was not saved", string(b))
 	}
 }

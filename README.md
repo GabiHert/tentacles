@@ -110,6 +110,7 @@ Then run `tentacles extend node`. The script runs on the borrowed Mac, as the jo
 
 - `check` decides everything: `install` runs only if it fails, and the extension counts as installed only once it passes.
 - `install` stops at the first command that fails, and may use `sudo`.
+- An extension that needs both Homebrew and `sudo` should call `sudo` first, because Homebrew ends `sudo`'s memory of the password.
 - `NAME=value` arguments reach the script as environment variables.
 - A file with the name of a built-in extension replaces it.
 

@@ -61,6 +61,7 @@ type Daemon struct {
 	failures int
 	status   Status
 	stops    []report.Stop
+	unsaved  bool // the state changed and is not written yet
 }
 
 type state struct {
@@ -172,6 +173,7 @@ func (d *Daemon) Tick() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.tick()
+	d.flush()
 }
 
 func (d *Daemon) tick() {
@@ -210,6 +212,7 @@ func (d *Daemon) tick() {
 			cause = "lid"
 		}
 		d.stops = append(d.stops[max(0, len(d.stops)+1-maxStops):], report.Stop{At: now, Cause: cause})
+		d.unsaved = true
 	}
 	d.status.Mode, d.status.LidClosed, d.status.OnAC = dec.Mode, r.LidClosed, r.OnAC
 	d.status.MaintenanceUntil = d.until
@@ -228,9 +231,6 @@ func (d *Daemon) tick() {
 		if err != nil {
 			log.Printf("error killing jobs: %v", err)
 		}
-	}
-	if stopped {
-		d.save() // after the kill: the disk may be slow
 	}
 	if !dec.KeepAwake && r.SleepDisabled {
 		if err := d.Sys.SetSleepDisabled(false); err != nil {
@@ -251,8 +251,9 @@ func (d *Daemon) tick() {
 func (d *Daemon) Off() (Status, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	err := d.setMaintenance(d.Now().Add(policy.MaxMaintenance))
+	d.setMaintenance(d.Now().Add(policy.MaxMaintenance))
 	d.tick()
+	err := d.flush()
 	return d.snapshot(), err
 }
 
@@ -260,8 +261,9 @@ func (d *Daemon) Off() (Status, error) {
 func (d *Daemon) On() (Status, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	err := d.setMaintenance(time.Time{})
+	d.setMaintenance(time.Time{})
 	d.tick()
+	err := d.flush()
 	return d.snapshot(), err
 }
 
@@ -278,12 +280,17 @@ func (d *Daemon) snapshot() Status {
 	return s
 }
 
-func (d *Daemon) setMaintenance(until time.Time) error {
-	d.until = until
-	return d.save()
+func (d *Daemon) setMaintenance(until time.Time) {
+	d.until, d.unsaved = until, true
 }
 
-func (d *Daemon) save() error {
+// flush writes the state if it changed. It is called after tick, never inside
+// it: a slow disk must delay neither a kill nor giving sleep back.
+func (d *Daemon) flush() error {
+	if !d.unsaved {
+		return nil
+	}
+	d.unsaved = false
 	err := writeState(d.StatePath, state{d.until, d.stops})
 	if err != nil {
 		log.Printf("could not save the state: %v", err)

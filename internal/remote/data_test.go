@@ -261,7 +261,7 @@ func TestHostKey(t *testing.T) {
 	if err != nil || strings.Fields(string(out))[1] != k.Fingerprint {
 		t.Fatal(k.Fingerprint, string(out), err)
 	}
-	if c := f.calls(); !strings.HasSuffix(c[0], "[-T] [5] [-t] [ed25519] [office-mac.local]") {
+	if c := f.calls(); !strings.HasSuffix(c[0], "[-T] [5] [-t] [ed25519,ecdsa,rsa] [office-mac.local]") {
 		t.Fatal(c)
 	}
 
@@ -350,5 +350,83 @@ func TestReportWhenTheContextEnds(t *testing.T) {
 	time.AfterFunc(500*time.Millisecond, cancel)
 	if _, err := f.client().Report(ctx); err != context.Canceled {
 		t.Error("cancelled:", err)
+	}
+}
+
+// realKey is a key of another kind, made by the real ssh-keygen in a
+// temporary folder.
+func realKey(t *testing.T, kind string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "k")
+	if out, err := exec.Command("/usr/bin/ssh-keygen", "-q", "-t", kind, "-N", "", "-C", "", "-f", path).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	b, err := os.ReadFile(path + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(strings.Fields(string(b))[:2], " ")
+}
+
+// A Mac first reached long ago may be known by its RSA or ECDSA key only.
+func TestHostKeyKnownByAnotherKind(t *testing.T) {
+	ed, rsa, ecdsa := key('a'), realKey(t, "rsa"), realKey(t, "ecdsa")
+	otherRSA, otherEC := realKey(t, "rsa"), realKey(t, "ecdsa")
+	for _, c := range []struct {
+		name         string
+		known, shows []string
+		state        KeyState
+		key          string // the one whose fingerprint is shown
+	}{
+		{"rsa only", []string{rsa}, []string{rsa, ecdsa, ed}, KeyTrusted, rsa},
+		{"ecdsa only", []string{ecdsa}, []string{rsa, ecdsa, ed}, KeyTrusted, ecdsa},
+		{"rsa changed", []string{rsa}, []string{otherRSA, ecdsa, ed}, KeyChanged, otherRSA},
+		{"ecdsa changed", []string{ecdsa}, []string{rsa, otherEC, ed}, KeyChanged, otherEC},
+		{"one right, one wrong", []string{key('a'), rsa}, []string{otherRSA, ecdsa, ed}, KeyChanged, otherRSA},
+		{"the known kind is gone", []string{rsa}, []string{ed}, KeyChanged, ed},
+		{"never seen", nil, []string{rsa, ecdsa, ed}, KeyNew, ed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFake(t)
+			f.write("ssh-keygen.sh", `exec /usr/bin/ssh-keygen "$@"`)
+			scan := ""
+			for _, k := range c.shows {
+				scan += "echo \"$last " + k + "\"\n"
+			}
+			f.write("ssh-keyscan.sh", scan)
+			path := filepath.Join(f.home, ".ssh", "known_hosts")
+			os.MkdirAll(filepath.Dir(path), 0o700)
+			lines := ""
+			for _, k := range c.known {
+				lines += "office-mac.local " + k + "\n"
+			}
+			os.WriteFile(path, []byte(lines), 0o600)
+
+			k, err := HostKey(t.Context(), host)
+			if err != nil || k.State != c.state || k.Line != "office-mac.local "+c.key {
+				t.Fatal(k, err)
+			}
+			if calls := f.calls(); !strings.HasSuffix(calls[0], "[-t] [ed25519,ecdsa,rsa] [office-mac.local]") {
+				t.Fatal(calls[0])
+			}
+			err = Trust(k)
+			switch c.state {
+			case KeyChanged:
+				if !errors.Is(err, ErrKeyChanged) {
+					t.Fatal("trusted a changed key", err)
+				}
+			default:
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := lines
+			if c.state == KeyNew {
+				want = "office-mac.local " + ed + "\n"
+			}
+			if b, _ := os.ReadFile(path); string(b) != want {
+				t.Fatalf("%q", b)
+			}
+		})
 	}
 }

@@ -128,3 +128,9 @@ func TestEverythingIsKeptInTentaclesHome(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTheSamplerKnowsAboutTheBattery(t *testing.T) {
+	if newSampler(t.TempDir()).OnBattery == nil {
+		t.Fatal("the daemon would walk the disk on battery")
+	}
+}

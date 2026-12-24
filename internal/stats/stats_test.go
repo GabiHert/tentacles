@@ -222,3 +222,37 @@ func TestAPanicInTheDiskWalkIsContained(t *testing.T) {
 		t.Fatal(got.DiskUsed, err)
 	}
 }
+
+// Walking the files drains the battery of a Mac its owner may be using.
+func TestNoDiskWalkOnBattery(t *testing.T) {
+	s, now, _ := fake(t)
+	walks, battery := int64(0), true
+	s.size = func(string) int64 { walks++; return walks }
+	s.OnBattery = func() bool { return battery }
+	used := func() int64 {
+		t.Helper()
+		s.Sample()
+		s.walks.Wait()
+		got, err := s.Sample()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.DiskUsed
+	}
+	if got := used(); got != 0 {
+		t.Fatal("walked on battery", got)
+	}
+	battery = false
+	if got := used(); got != 1 {
+		t.Fatal("not walked on the charger", got)
+	}
+	battery = true
+	*now = now.Add(time.Hour)
+	if got := used(); got != 1 {
+		t.Fatal("the last value is not kept", got)
+	}
+	battery = false
+	if got := used(); got != 2 {
+		t.Fatal(got)
+	}
+}

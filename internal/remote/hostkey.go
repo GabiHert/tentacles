@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	homedir "tentacles/internal/home"
@@ -24,7 +25,24 @@ const (
 	KeyChanged KeyState = "changed" // not the one this Mac knows
 )
 
-const ed25519 = "ssh-ed25519"
+// kinds are the keys a Mac may be known by. One reached long ago may be known
+// by its RSA or ECDSA key only.
+const kinds = "ed25519,ecdsa,rsa"
+
+// rank orders the kinds as they are preferred; -1 is a kind of no use here.
+func rank(kind string) int {
+	switch {
+	case kind == "ssh-ed25519":
+		return 0
+	case strings.HasPrefix(kind, "ecdsa-sha2-"):
+		return 1
+	case kind == "ssh-rsa":
+		return 2
+	}
+	return -1
+}
+
+type publicKey struct{ kind, blob string }
 
 // Key is what a Mac shows to prove which one it is.
 type Key struct {
@@ -59,72 +77,91 @@ func HostKey(ctx context.Context, host Host) (Key, error) {
 		return Key{}, fmt.Errorf("invalid address: %q (use user@mac.local)", host)
 	}
 	// It exits with an error or in silence when nothing answers.
-	out, scanErr := exec.CommandContext(ctx, "ssh-keyscan", "-T", "5", "-t", "ed25519", addr).Output()
+	out, scanErr := exec.CommandContext(ctx, "ssh-keyscan", "-T", "5", "-t", kinds, addr).Output()
+	var shown []publicKey
 	for line := range strings.Lines(string(out)) {
 		f := strings.Fields(line)
-		if len(f) < 3 || strings.HasPrefix(f[0], "#") || f[1] != ed25519 {
-			continue
+		if len(f) >= 3 && !strings.HasPrefix(f[0], "#") && rank(f[1]) >= 0 {
+			shown = append(shown, publicKey{f[1], f[2]})
 		}
-		print, err := fingerprint(f[2])
-		if err != nil {
-			return Key{}, err
+	}
+	if len(shown) == 0 {
+		detail := ""
+		if scanErr != nil {
+			detail = scanErr.Error()
 		}
-		state, err := known(ctx, addr, f[2])
-		return Key{Address: addr, Line: addr + " " + ed25519 + " " + f[2], Fingerprint: print, State: state}, err
+		return Key{}, failure(ErrNoAnswer, detail)
 	}
-	detail := ""
-	if scanErr != nil {
-		detail = scanErr.Error()
+	slices.SortStableFunc(shown, func(a, b publicKey) int { return rank(a.kind) - rank(b.kind) })
+	state, k, err := known(ctx, addr, shown)
+	if err != nil {
+		return Key{}, err
 	}
-	return Key{}, failure(ErrNoAnswer, detail)
+	print, err := fingerprint(k.blob)
+	if err != nil {
+		return Key{}, err
+	}
+	return Key{Address: addr, Line: addr + " " + k.kind + " " + k.blob, Fingerprint: print, State: state}, nil
 }
 
-// known compares a key with the ones this Mac has for that address.
-func known(ctx context.Context, addr, blob string) (KeyState, error) {
+// known compares the keys a Mac shows, best first, with the ones this Mac has
+// for that address. It also returns the one the answer is about.
+func known(ctx context.Context, addr string, shown []publicKey) (KeyState, publicKey, error) {
+	best := shown[0]
 	dir, err := sshDir()
 	if err != nil {
-		return "", err
+		return "", best, err
 	}
 	path := filepath.Join(dir, "known_hosts")
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return KeyNew, nil
+		return KeyNew, best, nil
 	}
 	out, err := exec.CommandContext(ctx, "ssh-keygen", "-F", addr, "-f", path).Output()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) { // 1: not found
-		return "", fmt.Errorf("ssh-keygen: %w", err)
+		return "", best, fmt.Errorf("ssh-keygen: %w", err)
 	}
-	state := KeyNew
+	had, revoked := map[publicKey]bool{}, map[publicKey]bool{}
+	hadKind := map[string]bool{}
 	for line := range strings.Lines(string(out)) {
 		f := strings.Fields(line)
-		if len(f) > 0 && f[0] == "@revoked" {
-			if len(f) > 3 && f[3] == blob {
-				return KeyChanged, nil
-			}
-			continue
+		switch {
+		case len(f) > 3 && f[0] == "@revoked":
+			revoked[publicKey{f[2], f[3]}] = true
+		case len(f) >= 3 && !strings.HasPrefix(f[0], "#") && rank(f[1]) >= 0:
+			had[publicKey{f[1], f[2]}], hadKind[f[1]] = true, true
 		}
-		if len(f) < 3 || strings.HasPrefix(f[0], "#") || f[1] != ed25519 {
-			continue
-		}
-		if f[2] == blob {
-			return KeyTrusted, nil
-		}
-		state = KeyChanged
 	}
-	return state, nil
+	var match *publicKey
+	for _, k := range shown {
+		// One known kind that no longer matches is enough, whatever the others say.
+		if revoked[k] || hadKind[k.kind] && !had[k] {
+			return KeyChanged, k, nil
+		}
+		if had[k] && match == nil {
+			match = &k
+		}
+	}
+	switch {
+	case match != nil:
+		return KeyTrusted, *match, nil
+	case len(had) > 0: // it no longer shows any kind this Mac knows it by
+		return KeyChanged, best, nil
+	}
+	return KeyNew, best, nil
 }
 
 // Trust writes exactly the key that was shown to the known hosts. It never
 // replaces one: a changed key stays refused.
 func Trust(k Key) error {
 	f := strings.Fields(k.Line)
-	if len(f) != 3 || f[0] != k.Address || !validAddress.MatchString(k.Address) || f[1] != ed25519 || k.Line != strings.Join(f, " ") {
+	if len(f) != 3 || f[0] != k.Address || !validAddress.MatchString(k.Address) || rank(f[1]) < 0 || k.Line != strings.Join(f, " ") {
 		return errors.New("invalid host key")
 	}
 	if print, err := fingerprint(f[2]); err != nil || print != k.Fingerprint {
 		return errors.New("the key does not match the fingerprint that was shown")
 	}
-	state, err := known(context.Background(), k.Address, f[2])
+	state, _, err := known(context.Background(), k.Address, []publicKey{{f[1], f[2]}})
 	if err != nil {
 		return err
 	}

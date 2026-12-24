@@ -34,6 +34,7 @@ import (
 	"tentacles/internal/prepare"
 	"tentacles/internal/remote"
 	"tentacles/internal/report"
+	"tentacles/internal/sensors"
 	"tentacles/internal/stats"
 )
 
@@ -550,6 +551,17 @@ func printStatus(s daemon.Status) {
 	}
 }
 
+// newSampler measures the Mac for the daemon. Adding up the jobs' files waits
+// for the charger, so that it never drains the owner's battery.
+func newSampler(home string) *stats.Sampler {
+	s := stats.New(home)
+	s.OnBattery = func() bool {
+		r, err := sensors.Read()
+		return err == nil && !r.OnAC
+	}
+	return s
+}
+
 func runDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	name := fs.String("user", "", "job user")
@@ -582,7 +594,7 @@ func runDaemon(args []string) error {
 	if *dry {
 		sys = &daemon.DryRun{Mac: mac}
 	}
-	d := &daemon.Daemon{Sys: sys, StatePath: *statePath, Now: time.Now, Version: version, Sampler: stats.New(u.HomeDir)}
+	d := &daemon.Daemon{Sys: sys, StatePath: *statePath, Now: time.Now, Version: version, Sampler: newSampler(u.HomeDir)}
 	if err := d.Load(); err != nil {
 		// Protecting the owner matters more than remembering maintenance.
 		log.Printf("state ignored: %v", err)
