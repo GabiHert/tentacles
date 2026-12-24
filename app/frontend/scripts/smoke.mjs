@@ -16,6 +16,8 @@ const long = stateOf([mac('office', { jobs: [job('r', command, project, 'running
 const many = stateOf([mac('office', { jobs: Array.from({ length: 200 }, (_, i) => job(`n${i}`, i ? `npm test -- ${i}` : command, project, 'succeeded')) })]);
 const three = stateOf([mac('office'), mac('studio'), mac('bedroom')]);
 
+const broken = stateOf([mac('office', { extensions: [{ name: 'orbstack', title: 'OrbStack', description: '', own: false, state: 'stopped' }] })]);
+
 let state = stateOf([mac('office')]);
 const work = mkdtempSync(join(tmpdir(), 'tentacles-smoke-'));
 const { server, base } = await serve(resolve(import.meta.dirname, '../dist'), (url, res) => {
@@ -57,6 +59,9 @@ try {
   await load('popover', three);
   await press('Pause for 1 hour');
   check(await value("!!document.querySelector('.pop-notice')"), 'popover: the error of an action stays on screen with 3 Macs');
+
+  await load('popover', broken);
+  check(await value("document.querySelector('.pop-broken button').getClientRects()[0].height < 24"), 'popover: "Start again" stays on one line');
 
   await load('popover', long);
   check(await value("(() => { const t = document.querySelector('.pop-job > div'); return [...t.children].every((c) => c.classList.contains('pop-cmd') || c.scrollWidth <= t.clientWidth) })()"), 'popover: a long project name stays out of Cancel and Output');

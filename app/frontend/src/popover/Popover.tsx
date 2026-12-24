@@ -59,6 +59,16 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
 
   const starts = useStart(state.macs, (e, mac) => setError(errorText(e, { mac: mac.alias, user: mac.user })));
 
+  // The Macs a "Try again" has not answered for yet.
+  const [retrying, setRetrying] = useState<string[]>([]);
+  const retry = (mac: Mac) => {
+    setError('');
+    setRetrying((all) => [...all, mac.alias]);
+    call('refresh', { mac: mac.alias })
+      .catch((e) => setError(errorText(e, { mac: mac.alias, user: mac.user })))
+      .finally(() => setRetrying((all) => all.filter((a) => a !== mac.alias)));
+  };
+
   // Sent without a yes while the lid looks closed: if it is open after all, ask.
   const resume = (mac: Mac) => {
     setError('');
@@ -151,7 +161,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
                     </span>
                     <span className="pill">{l.label}</span>
                   </button>
-                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={asked?.mac === mac.alias ? asked.kind : ''} setConfirm={(kind) => setAsked(kind ? { kind, mac: mac.alias, job: mac.jobs[0]?.name } : undefined)} run={run} resume={resume} starts={starts} />}
+                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={asked?.mac === mac.alias ? asked.kind : ''} setConfirm={(kind) => setAsked(kind ? { kind, mac: mac.alias, job: mac.jobs[0]?.name } : undefined)} run={run} resume={resume} starts={starts} retry={retrying.includes(mac.alias) ? undefined : () => retry(mac)} />}
                 </div>
               </div>
             );
@@ -194,9 +204,11 @@ interface DetailsProps {
   run: <K extends keyof Actions>(action: K, input: Actions[K]['in'], mac?: Mac) => void;
   resume: (mac: Mac) => void;
   starts: Start;
+  /** Missing while the last one is pending. */
+  retry?: () => void;
 }
 
-function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts }: DetailsProps) {
+function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts, retry }: DetailsProps) {
   const job = l.live ? mac.jobs[0] : undefined;
   const busy = job?.state === 'running' || job?.state === 'cancelling';
   const stats = l.live ? mac.stats : undefined;
@@ -224,7 +236,7 @@ function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts }
   const act: { label: string; go?: () => void } | undefined =
     l.kind === 'maintenance' ? { label: 'End maintenance', go: () => (mac.lidClosed ? resume(mac) : setConfirm('resume')) }
     : l.live ? { label: 'Pause for 1 hour', go: () => run('pause', { mac: mac.alias }, mac) }
-    : l.kind === 'noanswer' ? { label: 'Try again', go: () => run('refresh', { mac: mac.alias }, mac) }
+    : l.kind === 'noanswer' ? { label: 'Try again', go: retry }
     : l.kind === 'checking' ? { label: 'Checking' }
     : l.kind === 'noguard' ? { label: 'Repair', go: () => show({ view: 'mac', mac: mac.alias, tab: 'overview', dialog: 'repair' }) }
     : l.kind === 'outdated' ? { label: 'Update', go: () => show({ view: 'mac', mac: mac.alias, tab: 'overview' }) }

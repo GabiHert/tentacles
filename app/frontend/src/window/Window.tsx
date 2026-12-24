@@ -60,6 +60,8 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
 
   // A click in the popover or on a notification says where to go.
   const followed = useRef(0);
+  // The Macs a "Try again" has not answered for yet.
+  const [retrying, setRetrying] = useState<string[]>([]);
   useLayoutEffect(() => {
     const { show } = state;
     if (show.id === followed.current) return;
@@ -131,7 +133,13 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const act = () => {
     if (l!.kind === 'noguard') password('repair');
     else if (l!.kind === 'outdated') password('update');
-    else direct({ action: 'refresh', input: { mac: mac!.alias } });
+    else {
+      const name = mac!.alias;
+      setRetrying((all) => [...all, name]);
+      call('refresh', { mac: name })
+        .catch((e) => setToast(errorText(e, userOf(name))))
+        .finally(() => setRetrying((all) => all.filter((a) => a !== name)));
+    }
   };
 
   return (
@@ -194,7 +202,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
                   <div>{l.title}</div>
                   <div>{l.text}</div>
                 </div>
-                {l.action && <button type="button" className="btn" onClick={act}>{l.action}</button>}
+                {l.action && <button type="button" className="btn" disabled={l.kind === 'noanswer' && retrying.includes(mac.alias)} onClick={act}>{l.action}</button>}
               </div>
             )}
             {tab === 'overview' && stopped.length > 0 && (
