@@ -19,6 +19,9 @@ import (
 	"tentacles/internal/menubar"
 )
 
+// selftesting keeps macOS from asking the person at the Mac about notifications.
+const selftesting = true
+
 func selftest(a *app) {
 	steps, err := os.ReadFile(os.Getenv("TENTACLES_SELFTEST"))
 	if err != nil {

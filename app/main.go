@@ -140,7 +140,7 @@ func (a *app) start(ctx context.Context, s *desktop.Service) {
 	a.ctx, a.s = ctx, s
 	close(a.ready)
 	native.StartNotifications(desktop.Buttons, s.Open)
-	if s.State().App.Settings.Notify {
+	if s.State().App.Settings.Notify && !selftesting {
 		native.AskNotifications()
 	}
 	if len(s.State().Macs) == 0 {
