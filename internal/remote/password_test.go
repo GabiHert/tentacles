@@ -48,7 +48,7 @@ func TestPrepareAndDeployWithAPassword(t *testing.T) {
 					scp = l
 				}
 			}
-			if !strings.Contains(sudo, "sudo -k; sudo -S -p '' ./.cache/tentacles-new "+c.cmd+" --user 'jobs'") ||
+			if !strings.Contains(sudo, "sudo -k; sudo -S -p '' /bin/sh -c ") || !strings.Contains(sudo, " ./.cache/tentacles-new "+c.cmd+" --user 'jobs'") ||
 				strings.Contains(sudo, "[-t]") || strings.Contains(sudo, "[-n]") || !strings.Contains(sudo, "[BatchMode=yes]") {
 				t.Error(sudo)
 			}

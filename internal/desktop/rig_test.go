@@ -96,7 +96,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) deps() Deps {
 	return Deps{
-		Version: "0.5.0", Binary: os.Args[0], Now: r.now, Tick: 10 * time.Millisecond, Grace: 2 * time.Second,
+		Version: "0.5.0", Binary: os.Args[0], Now: r.now, Tick: 10 * time.Millisecond,
 		Log:                  func(f string, a ...any) { r.do(func() { fmt.Fprintf(&r.logged, f+"\n", a...) }) },
 		Notify:               func(n Notification) { r.do(func() { r.notes = append(r.notes, n) }) },
 		SetIcon:              func(i Icon) { r.do(func() { r.icons = append(r.icons, i) }) },

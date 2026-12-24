@@ -373,6 +373,7 @@ func (w *World) sudo(addr string, m Mac, script string) int {
 	if strings.Contains(script, "tentacles-new prepare ") {
 		what = "prepare"
 	}
+	fmt.Println(marks.FindString(script)) // sudo let the command start
 	fmt.Println("- daemon...")
 	time.Sleep(time.Duration(m.DelayMS) * time.Millisecond)
 	if msg, ok := m.Fail[what]; ok {
@@ -402,6 +403,7 @@ func (w *World) Latest() string {
 var (
 	extensionFile = regexp.MustCompile(`\. \./([a-z0-9-]+)\.new`)
 	marks         = regexp.MustCompile(`tentacles-[0-9a-f]{16}:`)
+	sudoPrompt    = regexp.MustCompile(`-p [^ ]*(tentacles-[0-9a-f]{16}:)`)
 )
 
 // extend is an extension installing in a terminal, with sudo asking first.
@@ -410,20 +412,21 @@ func (w *World) extend(addr string, m Mac, script string) int {
 	if name == nil {
 		return say(1, "no extension")
 	}
+	// The prompt is what sudo is given; the other mark says it took it.
+	var prompt, authorized string
+	if p := sudoPrompt.FindStringSubmatch(script); p != nil {
+		prompt = p[1]
+	}
+	for _, s := range marks.FindAllString(script, -1) {
+		if s != prompt {
+			authorized = s
+		}
+	}
 	says, known := m.Software[name[1]]
 	installed := slices.Contains(m.Report.Extensions, name[1])
 	if installed && known && says == "" {
-		fmt.Println("already working\r")
+		fmt.Print(authorized + "\r\nalready working\r\n")
 		return 0
-	}
-	var prompt, authorized string
-	for _, s := range marks.FindAllString(script, -1) {
-		switch {
-		case prompt == "":
-			prompt = s
-		case s != prompt:
-			authorized = s
-		}
 	}
 	fmt.Print(prompt)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')

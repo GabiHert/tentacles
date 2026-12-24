@@ -472,19 +472,18 @@ func (s *Service) installExtension(in secretM) error {
 	defer release()
 
 	log := &logTail{}
-	started := s.newGate(func() {
-		m.checks[e.Name] = "installing"
-		m.logs[e.Name] = log.String()
-	})
-	defer started.disarm()
 	c := s.client(m)
-	c.Password = started.password(in.Password.copy)
+	c.Password = in.Password.copy
+	// Only now does it show as under way: the window closes its password
+	// dialog at that sign.
+	c.Accepted = func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		m.checks[e.Name], m.logs[e.Name] = "installing", log.String()
+		s.publish()
+	}
 	c.Out = writer(func(p []byte) {
 		log.Write(p)
-		if complaint(string(p)) {
-			return // the password was not taken
-		}
-		started.open()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if m.checks[e.Name] == "installing" {
@@ -493,7 +492,6 @@ func (s *Service) installExtension(in secretM) error {
 		}
 	})
 	err = c.Extend(m.ctx, e.Name, e.Script, nil)
-	started.disarm()
 
 	s.mu.Lock()
 	switch {
@@ -532,13 +530,15 @@ func (s *Service) updateMac(in secretM) error {
 	s.mu.Lock()
 	m.updateFailed = false
 	s.mu.Unlock()
-	started := s.newGate(func() { under, m.updating = true, true })
-	defer started.disarm()
 	c := s.client(m)
-	c.Password = started.password(in.Password.copy)
-	c.Out = writer(func([]byte) { started.open() })
+	c.Password = in.Password.copy
+	c.Accepted = func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		under, m.updating = true, true
+		s.publish()
+	}
 	err = c.Deploy(m.ctx)
-	started.disarm()
 
 	s.mu.Lock()
 	m.updating = false

@@ -317,7 +317,7 @@ func TestUpdateMac(t *testing.T) {
 	mac := pretend()
 	mac.Report.Version = "0.4.0"
 	r.add("office", mac)
-	r.start(func(d *Deps) { d.Grace = 300 * time.Millisecond })
+	r.start()
 	r.waitMac("office", "old", func(mac Mac) bool { return mac.VersionState == "old" })
 
 	r.wantCode("password", "updateMac", m{"mac": "office", "password": "wrong"})

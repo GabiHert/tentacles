@@ -78,6 +78,10 @@ type Client struct {
 	// when the password is needed, and the Client zeroes what it returns, so
 	// it must return a fresh copy each time.
 	Password func() ([]byte, error)
+	// Accepted, when set, is called once, when sudo there has taken the
+	// password or needed none, and the work begins. It is not called when the
+	// password is typed in a terminal.
+	Accepted func()
 	// Binary is the tentacles command to copy there and to answer ssh's
 	// password question; empty means the program that is running.
 	Binary string
@@ -319,13 +323,13 @@ func extendHead(name string, settings [][2]string) string {
 
 // extendTail runs install between before and the check that it worked, unless
 // the extension already works, and keeps it for Check only once it does.
-func extendTail(name, before, install string) string {
-	return "if check; then echo 'already working'; else " + before + install + "; check || { echo 'installed, but its check fails' >&2; exit 1; }; echo 'installed'; fi; " +
+func extendTail(name, already, before, install string) string {
+	return "if check; then " + already + "echo 'already working'; else " + before + install + "; check || { echo 'installed, but its check fails' >&2; exit 1; }; echo 'installed'; fi; " +
 		"mv " + name + ".new " + name + ".sh"
 }
 
 func extendScript(name string, settings [][2]string) string {
-	return extendHead(name, settings) + extendTail(name, "", "install")
+	return extendHead(name, settings) + extendTail(name, "", "", "install")
 }
 
 var extensionName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)

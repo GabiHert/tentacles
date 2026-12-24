@@ -312,13 +312,24 @@ func (r Client) sudoOnce(ctx context.Context, command string) error {
 	in := append(append(make([]byte, 0, len(p)+1), p...), '\n')
 	clear(p)
 	defer clear(in)
+	started, err := mark()
+	if err != nil {
+		return err
+	}
+	// One sudo, which says so before the command: a second one might ask
+	// again. The command reads nothing, so that it can never get the password
+	// when sudo did not want it.
+	script := "export LC_ALL=C; sudo -k; sudo -S -p '' /bin/sh -c " +
+		Quote("echo "+started+`; exec "$0" "$@" </dev/null`) + " " + command
 	var mu sync.Mutex
 	stdout, stderr := &tail{max: 64 << 10}, &tail{max: 64 << 10}
-	c := exec.CommandContext(ctx, "ssh", append(options(), string(r.Host), "export LC_ALL=C; sudo -k; sudo -S -p '' "+command)...)
+	c := exec.CommandContext(ctx, "ssh", append(options(), string(r.Host), script)...)
 	c.Stdin = bytes.NewReader(in)
-	c.Stdout, c.Stderr = shared{&mu, r.Out, stdout}, shared{&mu, r.Err, stderr}
+	out := &opening{w: shared{&mu, r.Out, stdout}, mark: started, found: r.accepted}
+	c.Stdout, c.Stderr = out, shared{&mu, r.Err, stderr}
 	c.WaitDelay = waitDelay
 	err = c.Run()
+	out.flush()
 	if err == nil {
 		return nil
 	}
@@ -342,15 +353,61 @@ var errSudoAgain = errors.New("sudo asked for the password again, and it is only
 
 // extendSudoScript authorizes sudo before install, with the echo off, and only
 // if there is something to install. prompt marks where to send the password,
-// authorized that sudo took it.
+// authorized that sudo took it, or that none is needed.
 func extendSudoScript(name string, settings [][2]string, prompt, authorized string) string {
+	say := "printf '%s\\n' '" + authorized + "'; "
 	// A script that traces itself would show the marks before sudo asks.
 	before := "set +xv; stty -echo; LC_ALL=C sudo -S -v -p '" + prompt + "'; " +
 		// A later sudo that asks shows the same mark, instead of waiting forever.
-		"export SUDO_PROMPT='" + prompt + "'; printf '%s\\n' '" + authorized + "'; " +
+		"export SUDO_PROMPT='" + prompt + "'; " + say +
 		"(while sleep " + sudoRefresh + "; do sudo -n -v || :; done) </dev/null >/dev/null 2>&1 & alive=$!; " +
 		"trap 'kill $alive 2>/dev/null' EXIT; "
-	return extendHead(name, settings) + extendTail(name, before, "install </dev/null")
+	return extendHead(name, settings) + extendTail(name, say, before, "install </dev/null")
+}
+
+func (r Client) accepted() {
+	if r.Accepted != nil {
+		r.Accepted()
+	}
+}
+
+// opening passes on what a command prints, but for the line that says sudo
+// let it start.
+type opening struct {
+	w     io.Writer
+	mark  string
+	found func()
+	held  []byte // the line being read, until the mark is seen
+	done  bool
+}
+
+func (o *opening) Write(p []byte) (int, error) {
+	if o.done {
+		return o.w.Write(p)
+	}
+	o.held = append(o.held, p...)
+	for !o.done {
+		i := bytes.IndexByte(o.held, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		if line := o.held[:i+1]; strings.TrimRight(string(line), "\r\n") == o.mark {
+			o.done = true
+			o.found()
+		} else {
+			o.w.Write(line)
+		}
+		o.held = o.held[i+1:]
+	}
+	o.flush()
+	return len(p), nil
+}
+
+func (o *opening) flush() {
+	if len(o.held) > 0 {
+		o.w.Write(o.held)
+		o.held = nil
+	}
 }
 
 // screen reads what the other Mac's terminal shows: it takes out the marks
@@ -359,6 +416,7 @@ type screen struct {
 	out                io.Writer
 	prompt, authorized string
 	onPrompt           func()
+	onAuthorized       func()
 	line               []byte
 	skip               bool // the line end that follows a mark
 	ok                 bool // sudo took the password
@@ -386,6 +444,7 @@ func (t *screen) Write(p []byte) (int, error) {
 			case bytes.HasSuffix(t.line, []byte(t.authorized)):
 				t.line, t.skip, t.ok = t.line[:len(t.line)-len(t.authorized)], true, true
 				t.flush()
+				t.onAuthorized()
 			case len(t.line) > 4096: // a progress bar never ends its line
 				t.flush()
 			}
@@ -428,7 +487,7 @@ func (r Client) extendWithPassword(ctx context.Context, name string, settings []
 	if err != nil {
 		return err
 	}
-	t := &screen{out: r.Out, prompt: prompt, authorized: authorized, said: tail{max: 64 << 10}}
+	t := &screen{out: r.Out, prompt: prompt, authorized: authorized, said: tail{max: 64 << 10}, onAuthorized: r.accepted}
 	sent := false
 	var refused error
 	t.onPrompt = func() {
