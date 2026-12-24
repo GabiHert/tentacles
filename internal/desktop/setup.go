@@ -350,7 +350,11 @@ func (s *Service) setupInstall(in struct{ Extensions []string }) error {
 	if err != nil {
 		return err
 	}
-	return s.finish(r, s.install(r, in.Extensions))
+	err = s.install(r, in.Extensions)
+	if errors.Is(err, remote.ErrPassword) && !s.holds() {
+		err = errRetype // it was right a moment ago; it is just no longer held
+	}
+	return s.finish(r, err)
 }
 
 func (s *Service) install(r *setupRun, names []string) error {

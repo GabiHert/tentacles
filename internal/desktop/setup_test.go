@@ -208,7 +208,7 @@ func TestSetupPasswordExpires(t *testing.T) {
 	r.must("setupPrepare", m{"password": password}, nil)
 	expire()
 	// Software that needs it asks for it again.
-	r.wantCode("password", "setupInstall", m{"extensions": []string{"claude-code"}})
+	r.wantCode("expired", "setupInstall", m{"extensions": []string{"claude-code"}})
 	if step(s.State()) != "verify" {
 		t.Errorf("%s", step(s.State()))
 	}
