@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Job, State, Tab } from '../api';
+import { Setup, type SetupInitial } from '../setup/Setup';
+import { useCall } from '../shared/context';
+import { errorText } from '../shared/errors';
+import { look, tone } from '../shared/modes';
+import { Octo } from '../shared/Octo';
+import { ClaudePage, linked, type ClaudeActions } from './claude';
+import { DialogView, useDialog, type DialogState } from './dialogs';
+import { Extensions } from './extensions';
+import { isRunning, JobCard, JobTable, Nothing } from './jobs';
+import { Numbers } from './overview';
+import { Settings } from './settings';
+import { useOutput } from './useOutput';
+
+export interface WindowInitial {
+  view?: State['show']['view'];
+  mac?: string;
+  tab?: Tab;
+  job?: string;
+  dialog?: DialogState;
+  toast?: string;
+  setup?: SetupInitial;
+}
+
+const tabs: [Tab, string][] = [['overview', 'Overview'], ['jobs', 'Jobs'], ['extensions', 'Extensions'], ['settings', 'Settings']];
+
+export function Window({ state, initial = {} }: { state: State; initial?: WindowInitial }) {
+  const call = useCall();
+  const [view, setView] = useState(initial.view ?? 'mac');
+  const [alias, setAlias] = useState(initial.mac ?? '');
+  const [tab, setTab] = useState<Tab>(initial.tab ?? 'overview');
+  const [picked, setPicked] = useState(initial.job ?? '');
+  const [toast, setToast] = useState(initial.toast ?? '');
+
+  const mac = state.macs.find((m) => m.alias === alias) ?? state.macs.find((m) => m.default) ?? state.macs[0];
+  const userOf = useCallback((name: string) => ({ mac: name, user: state.macs.find((m) => m.alias === name)?.user }), [state.macs]);
+  const dialogs = useDialog(initial.dialog, setToast, userOf);
+  const { dialog, ask, run } = dialogs;
+
+  const l = mac && look(mac, state);
+  const running = mac?.jobs.find(isRunning);
+  const selected: Job | undefined = mac && (tab === 'jobs' ? mac.jobs.find((j) => j.name === picked) ?? mac.jobs[0] : running ?? mac.jobs[0]);
+  const canRun = !!l?.runs && !running;
+  const shown = view === 'mac' && l?.live && (tab === 'overview' || tab === 'jobs') ? selected : undefined;
+  const output = useOutput(mac?.alias ?? '', shown);
+  const dialogMac = state.macs.find((m) => m.alias === dialog?.mac);
+  const dialogJob = dialogMac?.jobs.find((j) => j.name === dialog?.job);
+
+  const password = (target: string, name = mac!.alias) => ask({ kind: 'password', mac: name, target, values: { pw: '' } });
+  const again = (name: string, job?: Job) => ask({ kind: 'newjob', mac: name, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
+
+  // A click in the popover or on a notification says where to go.
+  const followed = useRef(0);
+  useLayoutEffect(() => {
+    const { show } = state;
+    if (show.id === followed.current) return;
+    followed.current = show.id;
+    setView(show.view);
+    setToast('');
+    dialogs.shut();
+    if (show.mac) setAlias(show.mac);
+    if (show.tab) setTab(show.tab);
+    if (show.job) setPicked(show.job);
+    const target = state.macs.find((m) => m.alias === show.mac) ?? mac;
+    if (show.dialog === 'repair' && target) password('repair', target.alias);
+    if (show.dialog === 'newjob' && target) again(target.alias, target.jobs.find((j) => j.name === show.job));
+  }, [state.show.id]);
+
+  // The password was accepted once the work it was for is under way.
+  useEffect(() => {
+    if (dialog?.kind !== 'password' || !dialog.pending || !dialogMac) return;
+    const started = dialog.target === 'update' || dialog.target === 'repair'
+      ? dialogMac.versionState === 'updating'
+      : dialogMac.extensions.find((e) => e.name === dialog.target)?.state === 'installing';
+    if (started) dialogs.shut();
+  });
+
+  const go = (name: string) => () => { setAlias(name); setView('mac'); setToast(''); };
+  const direct = <T extends Parameters<typeof run>[0]>(send: T) => run(send, mac?.alias);
+
+  if (view === 'setup') {
+    return (
+      <div className="setup-view">
+        <Setup
+          state={state}
+          initial={initial.setup}
+          onLeave={state.macs.length ? () => setView('mac') : undefined}
+          onDone={(next, name) => { setAlias(name); setTab('overview'); setView(next); }}
+        />
+      </div>
+    );
+  }
+
+  const claude: ClaudeActions = {
+    connect: () => ask({ kind: 'connect' }),
+    disconnect: () => ask({ kind: 'disconnect' }),
+    repair: () => direct({ action: 'connectDesktop', input: {} }),
+    restart: () => direct({ action: 'restartDesktop', input: {}, done: () => setToast('Claude Desktop can use your Macs') }),
+    test: () => call('testDesktop', {}).then(
+      ({ macs }) => setToast(`The MCP server answered with ${macs} ${macs === 1 ? 'Mac' : 'Macs'}`),
+      (e) => setToast(errorText(e)),
+    ),
+    showFile: () => direct({ action: 'showDesktopConfig', input: {} }),
+    connectCode: () => direct({ action: 'connectCode', input: {}, done: () => setToast('Skill installed. New Claude Code sessions will use it.') }),
+    disconnectCode: () => direct({ action: 'disconnectCode', input: {} }),
+    lookAgain: () => direct({ action: 'lookForClaude', input: {} }),
+    other: () => ask({ kind: 'other' }),
+    signIn: (name) => ask({ kind: 'token', mac: name, values: { token: '' } }),
+    install: (name) => { setAlias(name); setTab('extensions'); setView('mac'); },
+  };
+  const edge = l?.warn ? 'banner warn' : 'banner';
+  const act = () => {
+    if (l!.kind === 'noguard') password('repair');
+    else if (l!.kind === 'outdated') password('update');
+    else direct({ action: 'refresh', input: { mac: mac!.alias } });
+  };
+
+  return (
+    <div className="window">
+      <nav aria-label="Macs">
+        <div className="brand">
+          <Octo size={34} />
+          <span>tentacles</span>
+        </div>
+        {state.macs.map((m) => {
+          const kind = look(m, state);
+          return (
+            <button type="button" className={`side-item side-mac ${tone(kind.kind)}`} key={m.alias} aria-current={view === 'mac' && m === mac} onClick={go(m.alias)}>
+              <span className="dot" />
+              <span>
+                <span>{m.alias}</span>
+                <span>{kind.label}</span>
+              </span>
+            </button>
+          );
+        })}
+        <button type="button" className="btn add" onClick={() => { setView('setup'); setToast(''); }}>Add a Mac</button>
+        <button type="button" className="side-item side-claude" aria-current={view === 'claude'} onClick={() => { setView('claude'); setToast(''); }}>
+          <span>Claude and MCP</span>
+          <span>{linked(state)}</span>
+        </button>
+      </nav>
+      <main>
+        {view === 'claude' && <ClaudePage state={state} actions={claude} />}
+        {view === 'mac' && !mac && (
+          <div className="no-macs">
+            <Nothing title="No Macs yet" text="Borrow a Mac and send it your heavy jobs. It works only while its lid is closed and its charger is connected." />
+          </div>
+        )}
+        {view === 'mac' && mac && l && (
+          <>
+            <header>
+              <h1>{mac.alias}</h1>
+              <span className={`pill ${tone(l.kind)}`}>{l.label}</span>
+              <span className="address">{mac.user}@{mac.address}</span>
+              {l.live && (
+                <button type="button" className="btn" onClick={() => {
+                  if (l.kind !== 'maintenance') direct({ action: 'pause', input: { mac: mac.alias } });
+                  else if (mac.lidClosed) direct({ action: 'resume', input: { mac: mac.alias } });
+                  else ask({ kind: 'resume', mac: mac.alias });
+                }}>
+                  {l.kind === 'maintenance' ? 'End maintenance' : 'Pause for 1 hour'}
+                </button>
+              )}
+              <button type="button" className="btn pri" disabled={!canRun} onClick={() => again(mac.alias)}>New job</button>
+            </header>
+            <div className="tabs">
+              {tabs.map(([key, name]) => (
+                <button type="button" key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setToast(''); }}>{name}</button>
+              ))}
+            </div>
+            {l.title && (
+              <div className={edge} role="status">
+                <div>
+                  <div>{l.title}</div>
+                  <div>{l.text}</div>
+                </div>
+                {l.action && <button type="button" className="btn" onClick={act}>{l.action}</button>}
+              </div>
+            )}
+            <div className="panel">
+              {tab === 'overview' && <Numbers mac={mac} live={l.live} />}
+              {tab === 'jobs' && !l.live && <Nothing title="Jobs are on that Mac" text={`They show up here when ${mac.alias} answers.`} />}
+              {tab === 'jobs' && l.live && mac.jobs.length > 0 && <JobTable mac={mac} now={state.now} selected={selected!.name} pick={setPicked} />}
+              {(tab === 'overview' || tab === 'jobs') && l.live && (
+                <>
+                  {selected ? (
+                    <JobCard
+                      job={selected}
+                      now={state.now}
+                      output={output}
+                      canRun={canRun}
+                      cancel={() => ask({ kind: 'cancel', mac: mac.alias, job: selected.name })}
+                      pull={() => ask({ kind: 'pull', mac: mac.alias, job: selected.name, values: { path: 'dist' } })}
+                      again={() => again(mac.alias, selected)}
+                    />
+                  ) : (
+                    <Nothing title="No jobs yet" text={l.runs ? `Start one here, or ask Claude to run something on ${mac.alias}.` : 'You can send jobs when this Mac is working.'} />
+                  )}
+                </>
+              )}
+              {tab === 'jobs' && l.live && mac.jobs.length > 0 && (
+                <div className="clean">
+                  <span>Finished jobs keep their output until you clean them.</span>
+                  <button type="button" className="btn" onClick={() => ask({ kind: 'clean', mac: mac.alias })}>Clean finished jobs</button>
+                </div>
+              )}
+              {tab === 'extensions' && (
+                <Extensions mac={mac} now={state.now} toast={setToast} install={password} create={() => ask({ kind: 'create', mac: mac.alias })} />
+              )}
+              {tab === 'settings' && (
+                <Settings
+                  state={state}
+                  mac={mac}
+                  checkApp={() => direct({ action: 'checkUpdate', input: {} })}
+                  installApp={() => direct({ action: 'installUpdate', input: {} })}
+                  updateMac={() => password('update')}
+                  set={(s) => direct({ action: 'setSettings', input: s })}
+                  openNotifications={() => direct({ action: 'openNotificationSettings', input: {} })}
+                  remove={() => ask({ kind: 'remove', mac: mac.alias })}
+                />
+              )}
+            </div>
+          </>
+        )}
+      </main>
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+          <button type="button" onClick={() => setToast('')}>Close</button>
+        </div>
+      )}
+      <DialogView dialogs={dialogs} state={state} mac={dialogMac} job={dialogJob} toast={setToast} started={setPicked} />
+    </div>
+  );
+}
