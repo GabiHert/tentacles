@@ -332,7 +332,7 @@ func (s *Service) heard(m *machine, r *report.Report, projects map[string]string
 			}
 		}
 		for name := range m.cancelling {
-			if !jobIs(last.Jobs, name, "running") && !jobIs(last.Jobs, name, "cancelling") {
+			if !slices.ContainsFunc(last.Jobs, func(j Job) bool { return j.Name == name && pending(j.State) }) {
 				delete(m.cancelling, name)
 			}
 		}

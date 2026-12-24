@@ -1,6 +1,6 @@
 package desktop
 
-// Corner cases a review found.
+// Corner cases.
 
 import (
 	"os"
@@ -14,7 +14,7 @@ import (
 	"tentacles/internal/report"
 )
 
-// F4: a second name for a Mac that answered lately says nothing old again.
+// A second name for a Mac that answered lately says nothing old again.
 func TestARenamedMacBringsNoOldNews(t *testing.T) {
 	r := newRig(t)
 	mac := pretend()
@@ -41,7 +41,7 @@ func TestARenamedMacBringsNoOldNews(t *testing.T) {
 	})
 }
 
-// F5: a setup left on its last page does not keep updates off.
+// A setup left on its last page does not keep updates off.
 func TestASetupLeftOpenDoesNotBlockUpdates(t *testing.T) {
 	r, arrive := downloading(t)
 	arrive()
@@ -65,7 +65,7 @@ func TestASetupLeftOpenDoesNotBlockUpdates(t *testing.T) {
 	r.handed()
 }
 
-// F6: the time a password is kept runs while the Mac sleeps.
+// The time a password is kept runs while the Mac sleeps.
 func TestAPasswordExpiresByTheClock(t *testing.T) {
 	r := newRig(t)
 	mac := pretend()
@@ -92,7 +92,7 @@ func TestAPasswordExpiresByTheClock(t *testing.T) {
 	}
 }
 
-// 99ee624: refused is not the same as no longer held.
+// Refused is not the same as no longer held.
 func TestARefusedPasswordWhileAddingSoftware(t *testing.T) {
 	r := newRig(t)
 	mac := pretend()
@@ -110,7 +110,7 @@ func TestARefusedPasswordWhileAddingSoftware(t *testing.T) {
 	}
 }
 
-// F7: a check or a cleaning that hangs ends.
+// A check or a cleaning that hangs ends.
 func TestChecksAndCleaningHaveALimit(t *testing.T) {
 	r := newRig(t)
 	mac := pretend()
@@ -135,7 +135,7 @@ func TestChecksAndCleaningHaveALimit(t *testing.T) {
 	}
 }
 
-// F8: an old notification of a Mac that is gone opens no dialog for another.
+// An old notification of a Mac that is gone opens no dialog for another.
 func TestOpenOfAMacThatIsGone(t *testing.T) {
 	r := newRig(t)
 	r.add("office", pretend())
@@ -147,7 +147,7 @@ func TestOpenOfAMacThatIsGone(t *testing.T) {
 	}
 }
 
-// F9: a Mac too old to report takes no job from here.
+// A Mac too old to report takes no job from here.
 func TestNoJobOnAnOutdatedMac(t *testing.T) {
 	r := newRig(t)
 	mac := pretend()
@@ -158,7 +158,7 @@ func TestNoJobOnAnOutdatedMac(t *testing.T) {
 	r.wantCode("blocked", "startJob", m{"mac": "office", "folder": t.TempDir(), "command": "npm test"})
 }
 
-// F10: quitting does not wait for git.
+// Quitting does not wait for git.
 func TestCloseDoesNotWaitForGit(t *testing.T) {
 	r := newRig(t)
 	r.add("office", pretend())

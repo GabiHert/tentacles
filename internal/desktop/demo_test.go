@@ -38,10 +38,14 @@ func TestSeed(t *testing.T) {
 	if last == nil || last.Before(midnight) || !last.Before(now) {
 		t.Errorf("bedroom was last seen %v, want earlier today", last)
 	}
-	if len(office.Jobs) != 2 || office.Jobs[0].State != "succeeded" || office.Jobs[1].State != "failed" || office.Jobs[1].ExitCode != 1 {
+	states := ""
+	for _, j := range office.Jobs {
+		states += j.State + " "
+	}
+	if states != "waiting running running succeeded failed " || office.Jobs[0].Why == "" || !office.Jobs[0].Started.IsZero() || office.Jobs[4].ExitCode != 1 {
 		t.Errorf("office: %+v", office.Jobs)
 	}
-	if o := office.Jobs[0]; o.Folder != "~/Code/my-project" || o.Command != "npm test" {
+	if o := office.Jobs[3]; o.Folder != "~/Code/my-project" || o.Command != "npm test" {
 		t.Errorf("%+v", o)
 	}
 	if st := find(s.State(), "studio"); st.LidClosed || !st.OnCharger {
@@ -51,14 +55,14 @@ func TestSeed(t *testing.T) {
 		t.Errorf("%d Macs", len(s.State().Macs))
 	}
 	var out struct{ Text, Folder string }
-	r.must("output", m{"mac": "office", "job": office.Jobs[1].Name}, &out)
+	r.must("output", m{"mac": "office", "job": office.Jobs[4].Name}, &out)
 	if !strings.Contains(out.Text, "FAIL") {
 		t.Errorf("output %q", out.Text)
 	}
 
 	// Bringing files back gives a small dist folder, and replaces nothing.
 	project := filepath.Join(r.home, "Code", "my-project")
-	pull := m{"mac": "office", "job": office.Jobs[0].Name, "folder": "~/Code/my-project", "path": "dist"}
+	pull := m{"mac": "office", "job": office.Jobs[3].Name, "folder": "~/Code/my-project", "path": "dist"}
 	r.must("pull", pull, &out)
 	index := filepath.Join(project, "dist", "index.html")
 	if b, err := os.ReadFile(index); err != nil || len(b) == 0 || out.Folder != "~/Code/my-project" {
@@ -101,6 +105,7 @@ func TestSeedOnlyAnIsolatedHome(t *testing.T) {
 
 func TestALiveJob(t *testing.T) {
 	r := seeded(t, 8*time.Second)
+	r.set("office", func(mac *fakemac.Mac) { mac.Slots = 4 }) // room beside the seeded jobs
 	r.show(true)
 	s := r.start()
 	r.mode("office", "working")

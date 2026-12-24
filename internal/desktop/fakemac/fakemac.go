@@ -36,6 +36,13 @@ type Mac struct {
 	NotInstalled bool `json:"not_installed,omitempty"`
 	DelayMS      int  `json:"delay_ms,omitempty"` // of every ssh, scp and rsync
 
+	// Slots is how many jobs run at once, the others wait: 2 if 0. OneJob is
+	// a Mac of the version before, which runs one and queues none.
+	Slots  int  `json:"slots,omitempty"`
+	OneJob bool `json:"one_job,omitempty"`
+	// Reserved is the project of each job that has a place and no command.
+	Reserved map[string]string `json:"reserved,omitempty"`
+
 	// ClaudeFails is what Claude Code prints when it is tried and fails.
 	ClaudeFails  string `json:"claude_fails,omitempty"`
 	SignedBefore bool   `json:"signed_before,omitempty"` // before the last token

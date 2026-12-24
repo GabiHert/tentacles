@@ -6,6 +6,7 @@ package fakemac
 // is left behind.
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,18 +45,43 @@ func (w *World) jobTime() time.Duration {
 
 func fails(command []string) bool { return strings.Contains(strings.Join(command, " "), "fail") }
 
-// due reports whether a job has run its time without being told.
+func (m Mac) slots() int { return cmp.Or(m.Slots, 2) }
+
+// running counts the jobs that hold a place.
+func (m Mac) running() (n int) {
+	for _, j := range m.Report.Jobs {
+		if j.State == "running" || j.State == "paused" {
+			n++
+		}
+	}
+	return n
+}
+
+// due reports whether a job has run its time without being told, or one that
+// waits has a place now.
 func due(m Mac) bool {
 	for _, j := range m.Report.Jobs {
 		if d := m.Live[j.Name]; d > 0 && j.State == "running" && time.Since(j.Started) >= d {
+			return true
+		}
+		if j.State == "waiting" && m.Live[j.Name] > 0 && m.running() < m.slots() {
 			return true
 		}
 	}
 	return false
 }
 
-// settle ends the jobs that ran their time.
+// settle ends the jobs that ran their time and starts those that waited, the
+// longest first.
 func settle(m *Mac) {
+	defer func() {
+		// The list is newest first.
+		for i := len(m.Report.Jobs) - 1; i >= 0 && m.running() < m.slots(); i-- {
+			if j := &m.Report.Jobs[i]; j.State == "waiting" && m.Live[j.Name] > 0 {
+				j.State, j.Why, j.Started = "running", "", time.Now()
+			}
+		}
+	}()
 	for i := range m.Report.Jobs {
 		j := &m.Report.Jobs[i]
 		d := m.Live[j.Name]
@@ -169,12 +195,21 @@ func Seed(w *World, home string) error {
 
 	office := mac()
 	office.Report.Extensions = []string{"orbstack"}
+	// Two run and one waits for them; they were started a moment ago and take
+	// long enough to be looked at.
 	office.Report.Jobs = []report.Job{
+		{Name: "api-3", Project: "api", Command: []string{"sh", "-c", "go test -race ./..."}, State: "waiting",
+			Why: "needs 4.0 GB of memory, 2.1 GB are free", Queued: now.Add(-time.Minute)},
+		{Name: "my-project-4", Project: "my-project", Command: []string{"sh", "-c", "npm run build"}, State: "running",
+			Started: now.Add(-3 * time.Minute)},
+		{Name: "api-2", Project: "api", Command: []string{"go", "vet", "./..."}, State: "running",
+			Started: now.Add(-6 * time.Minute), OwnFolder: true},
 		{Name: "my-project-2", Project: "my-project", Command: []string{"sh", "-c", "npm test"}, State: "succeeded",
 			Started: now.Add(-40 * time.Minute), Ended: now.Add(-26 * time.Minute)},
 		{Name: "api-1", Project: "api", Command: []string{"go", "test", "./..."}, State: "failed", ExitCode: 1,
 			Started: now.Add(-2 * time.Hour), Ended: now.Add(-110 * time.Minute)},
 	}
+	office.Live = map[string]time.Duration{"api-3": 5 * time.Minute, "my-project-4": 15 * time.Minute, "api-2": 20 * time.Minute}
 	office.Output = map[string]string{
 		"my-project-2": "$ npm test\nok  adds two numbers\n6 tests passed\n",
 		"api-1":        "$ go test ./...\n--- FAIL: TestServer\nFAIL\n",

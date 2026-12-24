@@ -3,7 +3,10 @@
 // window call it over HTTP, inside the app and in tests alike.
 package desktop
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // State is everything the popover and the window show.
 type State struct {
@@ -100,7 +103,8 @@ type Job struct {
 	Name    string `json:"name"`
 	Command string `json:"command"` // as the person typed it
 	Project string `json:"project"`
-	// State is running, cancelling, cancelled, succeeded, failed or interrupted.
+	// State is waiting, running, paused, cancelling, cancelled, succeeded,
+	// failed or interrupted.
 	State    string `json:"state"`
 	ExitCode int    `json:"exitCode"`
 	// Cause of an interruption: lid, charger or empty when unknown.
@@ -110,6 +114,24 @@ type Job struct {
 	// Folder is the project on this Mac, with ~ for the home folder. Empty
 	// when the job was not started from this Mac.
 	Folder string `json:"folder,omitempty"`
+	// Why it waits or is paused: a sentence without its full stop.
+	Why    string     `json:"why,omitempty"`
+	Queued *time.Time `json:"queued,omitempty"`
+	// OwnFolder is true when its results are in a copy of its own.
+	OwnFolder bool `json:"ownFolder,omitempty"`
+}
+
+// MarshalJSON sends the start of a job that waits as empty, not as year one.
+func (j Job) MarshalJSON() ([]byte, error) {
+	type plain Job
+	started := ""
+	if !j.Started.IsZero() {
+		started = j.Started.Format(time.RFC3339Nano)
+	}
+	return json.Marshal(struct {
+		plain
+		Started string `json:"started"`
+	}{plain(j), started})
 }
 
 type Extension struct {

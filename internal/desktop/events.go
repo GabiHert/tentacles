@@ -34,7 +34,11 @@ var Buttons = []string{"Output", "Details", "Run again", "Repair"}
 func takesJobs(mode string) bool { return mode == "working" || mode == "maintenance" }
 func live(mode string) bool      { return takesJobs(mode) || mode == "stopped" }
 
-func running(state string) bool { return state == "running" || state == "cancelling" }
+// running is a job that takes a place now; pending, one that has yet to end.
+func running(state string) bool {
+	return state == "running" || state == "paused" || state == "cancelling"
+}
+func pending(state string) bool { return state == "waiting" || running(state) }
 
 // IconFor is the icon for a state. opened is when the popover or the window
 // was last looked at.
@@ -139,7 +143,7 @@ func macNews(old, m Mac, since time.Time) []Notification {
 	}
 	for _, j := range m.Jobs {
 		was := slices.IndexFunc(old.Jobs, func(o Job) bool { return o.Name == j.Name })
-		if running(j.State) || was >= 0 && !running(old.Jobs[was].State) {
+		if pending(j.State) || was >= 0 && !pending(old.Jobs[was].State) {
 			continue
 		}
 		// An interruption may have no known end, and then no length.

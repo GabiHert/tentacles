@@ -266,8 +266,9 @@ func (d *Daemon) Off() (Status, error) {
 var ErrLidOpen = errors.New("the lid is open, or cannot be read")
 
 // OnIfClosed is On for someone who is not at the Mac: it ends maintenance only
-// if the lid is closed, and acts on the very reading that said so, so that no
-// jobs are killed by it. Otherwise it changes nothing.
+// if the lid is closed, and acts on the very reading that said so, so that an
+// open lid is never acted on. With the lid closed and no charger the jobs stop,
+// as with On. Otherwise it changes nothing.
 func (d *Daemon) OnIfClosed() (Status, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

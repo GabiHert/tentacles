@@ -340,7 +340,10 @@ func folder(typed string) (string, error) {
 	return filepath.Clean(dir), nil
 }
 
-func (s *Service) startJob(in struct{ Mac, Folder, Command string }) (any, error) {
+func (s *Service) startJob(in struct {
+	Mac, Folder, Command string
+	MemoryGB             float64
+}) (any, error) {
 	m, err := s.machine(in.Mac)
 	if err != nil {
 		return nil, err
@@ -364,15 +367,17 @@ func (s *Service) startJob(in struct{ Mac, Folder, Command string }) (any, error
 	}
 	defer release()
 	c := s.client(m)
-	c.Dir = dir
-	job, err := c.StartJob(m.ctx, remote.ShellCommand(in.Command))
+	c.Dir, c.Memory = dir, max(in.MemoryGB, 0)
+	q, err := c.QueueJob(m.ctx, remote.ShellCommand(in.Command))
 	s.after(m)
 	if err != nil {
 		return nil, err
 	}
 	return struct {
-		Job string `json:"job"`
-	}{job}, nil
+		Job   string `json:"job"`
+		State string `json:"state"`
+		Why   string `json:"why,omitempty"`
+	}{q.Name, q.State, q.Why}, nil
 }
 
 func (s *Service) cancelJob(in oneJob) error {
@@ -434,7 +439,7 @@ func (s *Service) pull(in struct{ Mac, Job, Folder, Path string }) (any, error) 
 		m.pulls--
 	}()
 	c := s.client(m)
-	c.Dir = dir
+	c.Dir, c.Job = dir, in.Job
 	if err := c.PullTo(m.ctx, project, in.Path); err != nil {
 		return nil, err
 	}

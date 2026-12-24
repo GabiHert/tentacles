@@ -317,55 +317,125 @@ func (w *World) job(addr string, m Mac, f []string) int {
 	if msg, ok := m.Fail[cmd]; ok {
 		return say(1, "tentacles: %s", msg)
 	}
-	busy := slices.ContainsFunc(m.Report.Jobs, func(j report.Job) bool { return j.State == "running" })
-	switch cmd {
-	case "allowed", "ready":
-		if s := m.Report.Status; s == nil {
-			return say(1, "tentacles: the daemon did not answer")
-		} else if s.Mode != "working" && s.Mode != "maintenance" {
-			return say(1, "tentacles: the Mac is stopped: close its lid and connect the charger")
+	// What a Mac of the version before does not know.
+	if m.OneJob && slices.Contains([]string{"reserve", "queue", "forget", "folder"}, cmd) {
+		return say(1, "tentacles: unknown job command: %s", cmd)
+	}
+	var flags []string
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "--") {
+		if rest[0] != "--" {
+			flags = append(flags, rest[0])
 		}
-		if cmd == "ready" && busy {
-			return say(1, "tentacles: a job is already running: %s", m.Report.Jobs[0].Name)
-		}
-	case "start":
-		now := time.Now()
-		name := rest[0] + "-" + now.Format("0102-150405.000")
-		w.Set(addr, func(m *Mac) {
-			j := report.Job{Name: name, Project: rest[0], Command: rest[1:], State: "running", Started: now}
-			m.Report.Jobs = append([]report.Job{j}, m.Report.Jobs...)
-			if m.Live == nil {
-				m.Live = map[string]time.Duration{}
+		rest = rest[1:]
+	}
+	flag := func(name string) string {
+		for _, f := range flags {
+			if v, ok := strings.CutPrefix(f, "--"+name+"="); ok {
+				return v
 			}
-			m.Live[name] = w.jobTime()
-		})
-		fmt.Println(name)
+		}
+		return ""
+	}
+	pending := func(j report.Job) bool { return slices.Contains([]string{"waiting", "running", "paused"}, j.State) }
+	allowed := func() string {
+		if s := m.Report.Status; s == nil {
+			return "the daemon did not answer"
+		} else if s.Mode != "working" && s.Mode != "maintenance" {
+			return "the Mac is stopped: close its lid and connect the charger"
+		}
+		return ""
+	}
+	busy := slices.IndexFunc(m.Report.Jobs, pending)
+	switch cmd {
+	case "allowed", "ready", "reserve":
+		if why := allowed(); why != "" {
+			return say(1, "tentacles: %s", why)
+		}
+		if cmd == "ready" && busy >= 0 {
+			return say(1, "tentacles: a job is already running: %s", m.Report.Jobs[busy].Name)
+		}
+		if cmd == "reserve" {
+			name := newName(rest[0])
+			w.Set(addr, func(m *Mac) {
+				if m.Reserved == nil {
+					m.Reserved = map[string]string{}
+				}
+				m.Reserved[name] = rest[0]
+			})
+			return reply(report.Reservation{Name: name, Folder: ".tentacles/projects/" + rest[0]})
+		}
+	case "forget":
+		w.Set(addr, func(m *Mac) { delete(m.Reserved, rest[0]) })
+	case "start":
+		j := w.enqueue(addr, newName(rest[0]), rest[0], rest[1:], "")
+		fmt.Println(j.Name)
+	case "queue":
+		project, ok := m.Reserved[rest[0]]
+		if !ok {
+			return say(1, "tentacles: no such job: %s", rest[0])
+		}
+		why := ""
+		if m.running() >= m.slots() {
+			why = "needs 2.0 GB of memory, 1.1 GB are free"
+		}
+		j := w.enqueue(addr, rest[0], project, rest[1:], why)
+		return reply(report.Queued{Name: j.Name, State: j.State, Why: j.Why})
+	case "folder":
+		return reply(report.Folder{Job: flag("job"), Folder: ".tentacles/projects/" + rest[0]})
 	case "cancel":
-		if !slices.ContainsFunc(m.Report.Jobs, func(j report.Job) bool { return j.Name == rest[0] && j.State == "running" }) {
+		if !slices.ContainsFunc(m.Report.Jobs, func(j report.Job) bool { return j.Name == rest[0] && pending(j) }) {
 			return say(1, "tentacles: %s is not running", rest[0])
 		}
 		w.Set(addr, func(m *Mac) {
 			for i, j := range m.Report.Jobs {
 				if j.Name == rest[0] {
-					m.Report.Jobs[i].State, m.Report.Jobs[i].Ended = "cancelled", time.Now()
+					m.Report.Jobs[i].State, m.Report.Jobs[i].Why, m.Report.Jobs[i].Ended = "cancelled", "", time.Now()
 				}
 			}
+			settle(m) // its place is free
 		})
 	case "logs":
 		name := rest[len(rest)-1]
 		text := m.Output[name]
 		for _, j := range m.Report.Jobs {
-			if d := m.Live[j.Name]; j.Name == name && d > 0 {
+			if d := m.Live[j.Name]; j.Name == name && d > 0 && !j.Started.IsZero() {
 				text = output(j, d)
 			}
 		}
 		fmt.Print(text)
 	case "clean":
 		w.Set(addr, func(m *Mac) {
-			m.Report.Jobs = slices.DeleteFunc(m.Report.Jobs, func(j report.Job) bool { return j.State != "running" })
+			m.Report.Jobs = slices.DeleteFunc(m.Report.Jobs, func(j report.Job) bool { return !pending(j) })
 		})
 	}
 	return 0
+}
+
+func newName(project string) string { return project + "-" + time.Now().Format("0102-150405.000000") }
+
+func reply(v any) int {
+	if json.NewEncoder(os.Stdout).Encode(v) != nil {
+		return 1
+	}
+	return 0
+}
+
+// enqueue puts a job on the list: running, or waiting for why.
+func (w *World) enqueue(addr, name, project string, command []string, why string) report.Job {
+	now := time.Now()
+	j := report.Job{Name: name, Project: project, Command: command, State: "running", Started: now, Queued: now}
+	if why != "" {
+		j.State, j.Why, j.Started = "waiting", why, time.Time{}
+	}
+	w.Set(addr, func(m *Mac) {
+		m.Report.Jobs = append([]report.Job{j}, m.Report.Jobs...)
+		if m.Live == nil {
+			m.Live = map[string]time.Duration{}
+		}
+		m.Live[name] = w.jobTime()
+		delete(m.Reserved, name)
+	})
+	return j
 }
 
 // write is "cat > file": a new extension, or the token of Claude Code.

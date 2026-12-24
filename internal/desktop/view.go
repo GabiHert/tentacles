@@ -30,6 +30,11 @@ func jobsOf(all []report.Job, projects map[string]string) []Job {
 			ended := j.Ended
 			job.Ended = &ended
 		}
+		if !j.Queued.IsZero() {
+			queued := j.Queued
+			job.Queued = &queued
+		}
+		job.Why, job.OwnFolder = j.Why, j.OwnFolder
 		if dir := projects[j.Project]; dir != "" {
 			job.Folder = tilde(dir)
 		}
@@ -58,7 +63,8 @@ func (s *Service) view(m *machine) Mac {
 	v.Alias, v.Default = m.alias, m.alias == s.primary
 	v.Jobs = slices.Clone(v.Jobs)
 	for i, j := range v.Jobs {
-		if j.State == "running" && m.cancelling[j.Name] {
+		// A waiting one leaves the line at once, and never counts as running.
+		if (j.State == "running" || j.State == "paused") && m.cancelling[j.Name] {
 			v.Jobs[i].State = "cancelling"
 		}
 	}

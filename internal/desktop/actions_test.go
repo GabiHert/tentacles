@@ -111,6 +111,7 @@ func TestAnActionOutlivesAnOlderPoll(t *testing.T) {
 func TestJobs(t *testing.T) {
 	r := newRig(t)
 	mac := pretend()
+	mac.Slots = 1
 	mac.Output = map[string]string{"old-1": "line one\nline two\n"}
 	mac.Report.Jobs = []report.Job{{Name: "old-1", Project: "old", Command: []string{"make"}, State: "succeeded",
 		Started: time.Now().Add(-time.Hour), Ended: time.Now().Add(-time.Minute)}}
@@ -135,10 +136,16 @@ func TestJobs(t *testing.T) {
 	if job.Name != out.Job || job.State != "running" || job.Command != "npm ci && npm test" || job.Folder != "~/Code/my-project" {
 		t.Errorf("started %q: %+v", out.Job, job)
 	}
-	r.wantCode("busy", "startJob", m{"mac": "office", "folder": project, "command": "make"})
+	// Another one is never refused: it waits its turn.
+	var next struct{ Job, State, Why string }
+	r.must("startJob", m{"mac": "office", "folder": project, "command": "make"}, &next)
+	if next.State != "waiting" || next.Why == "" {
+		t.Errorf("second job: %+v", next)
+	}
+	r.must("cancelJob", m{"mac": "office", "job": next.Job}, nil)
 	r.wantCode("failed", "cancelJob", m{"mac": "office", "job": "nope"})
 	r.must("cancelJob", m{"mac": "office", "job": out.Job}, nil)
-	if got := find(r.s.State(), "office").Jobs[0]; got.State != "cancelled" {
+	if got := jobNamed(find(r.s.State(), "office"), out.Job); got.State != "cancelled" {
 		t.Errorf("cancelled: %+v", got)
 	}
 
