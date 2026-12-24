@@ -184,8 +184,10 @@ static void drawOctopus(NSRect r) {
 	if (NSProcessInfo.processInfo.systemUptime - self.hiddenAt < 0.25) return;
 	[self place];
 	if (NSApp.hidden) [NSApp unhideWithoutActivation];
-	[self.panel makeKeyAndOrderFront:nil];
+	// Set before the panel gets the keyboard: otherwise macOS focuses its first
+	// button, and a space typed in another app at that moment presses it.
 	[self.panel makeFirstResponder:self.web];
+	[self.panel makeKeyAndOrderFront:nil];
 	[self.item.button highlight:YES];
 	__weak TentaclesMenuBar *me = self;
 	self.outside = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
@@ -208,6 +210,7 @@ static void drawOctopus(NSRect r) {
 	self.hiddenAt = NSProcessInfo.processInfo.systemUptime;
 	if (self.outside) { [NSEvent removeMonitor:self.outside]; self.outside = nil; }
 	[self.panel orderOut:nil];
+	[self.web evaluateJavaScript:@"document.activeElement && document.activeElement.blur()" completionHandler:nil];
 	[self.item.button highlight:NO];
 	menubarEvent(EventPopoverHidden);
 }
