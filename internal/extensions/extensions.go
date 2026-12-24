@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"tentacles/internal/home"
 )
 
 //go:embed builtin/*.sh
@@ -51,8 +53,8 @@ install() {
 
 // Dir is where the user's own extensions live.
 func Dir() (string, error) {
-	home, err := os.UserHomeDir()
-	return filepath.Join(home, ".config", "tentacles", "extensions"), err
+	dir, err := home.Dir()
+	return filepath.Join(dir, ".config", "tentacles", "extensions"), err
 }
 
 // List returns every extension by name. The user's own wins over a built-in

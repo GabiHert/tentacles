@@ -161,6 +161,8 @@ go build -o tentacles .
 
 `--dry-run` reads the real sensors but only logs what it would do.
 
+With `TENTACLES_HOME` set, the configuration, the SSH key and the known hosts live in that folder instead of yours, which is how tests stay away from them.
+
 To publish a version, with `main` already pushed: `scripts/release.sh v0.5.0`.
 
 | Folder | What it holds |

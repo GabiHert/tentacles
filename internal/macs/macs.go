@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"tentacles/internal/home"
 	"tentacles/internal/remote"
 )
 
@@ -27,8 +28,8 @@ var validAlias = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // DefaultPath is where the list lives in the user's home folder.
 func DefaultPath() (string, error) {
-	home, err := os.UserHomeDir()
-	return filepath.Join(home, ".config", "tentacles", "macs.json"), err
+	dir, err := home.Dir()
+	return filepath.Join(dir, ".config", "tentacles", "macs.json"), err
 }
 
 // Load returns an empty list when there is no file yet.

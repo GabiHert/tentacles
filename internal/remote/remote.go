@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+
+	homedir "tentacles/internal/home"
 )
 
 // SSH sessions do not load the shell profile, so paths are absolute.
@@ -36,7 +39,28 @@ func quoteAll(args []string) string {
 	return strings.Join(q, " ")
 }
 
+// waitDelay is how long a killed or finished command may still be waited for
+// when something it started holds its output open.
+const waitDelay = 5 * time.Second
+
 var sshOptions = []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15"}
+
+// options are the ones every ssh, scp and rsync takes.
+func options() []string { return append(isolation(), sshOptions...) }
+
+// isolation keeps a run with TENTACLES_HOME, such as a test, away from the
+// person's SSH configuration, known hosts and keys.
+func isolation() []string {
+	dir := os.Getenv("TENTACLES_HOME")
+	if dir == "" {
+		return nil
+	}
+	known := filepath.Join(dir, ".ssh", "known_hosts")
+	if strings.Contains(known, " ") {
+		known = `"` + known + `"`
+	}
+	return []string{"-F", "none", "-o", "UserKnownHostsFile=" + known, "-i", filepath.Join(dir, ".ssh", "id_ed25519")}
+}
 
 // Client runs commands on one borrowed Mac.
 type Client struct {
@@ -44,12 +68,22 @@ type Client struct {
 	Dir  string // local project folder
 	Out  io.Writer
 	Err  io.Writer
+	// Password gives the password of the user there, for Deploy, Prepare,
+	// LetIn and Extend. Nil asks for it in this terminal. It is called only
+	// when the password is needed, and the Client zeroes what it returns, so
+	// it must return a fresh copy each time.
+	Password func() ([]byte, error)
+	// Binary is the tentacles command to copy there and to answer ssh's
+	// password question; empty means the program that is running.
+	Binary string
 }
 
 func (r Client) ssh(ctx context.Context, script string) *exec.Cmd {
-	args := append([]string{"-n"}, sshOptions...)
+	args := []string{"-n"}
+	args = append(args, options()...)
 	c := exec.CommandContext(ctx, "ssh", append(args, string(r.Host), script)...)
 	c.Stderr = r.Err
+	c.WaitDelay = waitDelay
 	return c
 }
 
@@ -62,17 +96,6 @@ func (r Client) show(ctx context.Context, script string) error {
 func (r Client) read(ctx context.Context, script string) (string, error) {
 	out, err := r.ssh(ctx, script).Output()
 	return strings.TrimSpace(string(out)), explain(err)
-}
-
-func explain(err error) error {
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
-		return err
-	}
-	if exit.ExitCode() == 255 {
-		return errors.New("the connection failed or dropped: the Mac may be asleep or off the network")
-	}
-	return fmt.Errorf("the command failed on the other Mac (exit code %d)", exit.ExitCode())
 }
 
 // Control runs on, off or status there.
@@ -123,9 +146,21 @@ func ignoreRules(gitignore string) []string {
 	return rules
 }
 
+// remoteShell is the ssh that rsync uses. rsync splits it at spaces.
+func remoteShell() string {
+	words := []string{"ssh"}
+	for _, a := range options() {
+		if strings.Contains(a, " ") {
+			a = "'" + a + "'"
+		}
+		words = append(words, a)
+	}
+	return strings.Join(words, " ")
+}
+
 // uploadArgs mirrors dir to dest without secrets, git data or ignored files.
 func uploadArgs(dir, dest string) ([]string, error) {
-	args := []string{"-az", "--delete", "-e", "ssh " + strings.Join(sshOptions, " "),
+	args := []string{"-az", "--delete", "-e", remoteShell(),
 		"--exclude=.git", "--exclude=.env*", "--exclude=node_modules"}
 	b, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -150,12 +185,14 @@ func (r Client) projectDir() (string, error) {
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("the project folder does not exist: %q", r.Dir)
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	if strings.HasPrefix(home+"/", strings.TrimSuffix(dir, "/")+"/") {
-		return "", errors.New("choose a project folder, not the home folder")
+	for _, find := range []func() (string, error){os.UserHomeDir, homedir.Dir} {
+		home, err := find()
+		if err != nil {
+			return "", err
+		}
+		if strings.HasPrefix(home+"/", strings.TrimSuffix(dir, "/")+"/") {
+			return "", errors.New("choose a project folder, not the home folder")
+		}
 	}
 	return dir, nil
 }
@@ -163,31 +200,6 @@ func (r Client) projectDir() (string, error) {
 // job runs one of the commands that manage jobs on that Mac.
 func job(cmd string, args ...string) string {
 	return strings.TrimSpace(tentaclesBin + " job " + cmd + " " + quoteAll(args))
-}
-
-// Run copies the project folder and starts cmd there.
-func (r Client) Run(ctx context.Context, cmd []string) error {
-	dir, err := r.projectDir()
-	if err != nil {
-		return err
-	}
-	project, err := ProjectName(dir)
-	if err != nil {
-		return err
-	}
-	if _, err := r.read(ctx, job("ready", project)); err != nil {
-		return err
-	}
-	args, err := uploadArgs(dir, string(r.Host)+":"+home+"/projects/"+project+"/")
-	if err != nil {
-		return err
-	}
-	up := exec.CommandContext(ctx, "rsync", args...)
-	up.Stderr = r.Err
-	if err := up.Run(); err != nil {
-		return fmt.Errorf("copying the project failed: %w", err)
-	}
-	return r.show(ctx, job("start", append([]string{project}, cmd...)...))
 }
 
 // Jobs lists running and finished jobs.
@@ -200,42 +212,6 @@ func (r Client) Logs(ctx context.Context, name string, tail int, follow bool) er
 		args = append(args, "--", name)
 	}
 	return r.show(ctx, job("logs", args...))
-}
-
-// Cancel stops a job and keeps its output.
-func (r Client) Cancel(ctx context.Context, name string) error {
-	return r.show(ctx, job("cancel", name))
-}
-
-// Clean deletes finished jobs and, if asked, the project copies.
-func (r Client) Clean(ctx context.Context, projects bool) error {
-	return r.show(ctx, job("clean", fmt.Sprintf("--projects=%t", projects)))
-}
-
-// Pull brings a file or folder a job produced back to the same place here.
-func (r Client) Pull(ctx context.Context, path string) error {
-	if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
-		return errors.New("use a path inside the project, such as dist/ or model.pt")
-	}
-	dir, err := r.projectDir()
-	if err != nil {
-		return err
-	}
-	project, err := ProjectName(dir)
-	if err != nil {
-		return err
-	}
-	path = filepath.Clean(path)
-	if strings.ContainsAny(path, " '\"\\$`*?[]()&;|<>\n") {
-		return errors.New("the path has characters the copy does not accept")
-	}
-	if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(path)), 0o755); err != nil {
-		return err
-	}
-	c := exec.CommandContext(ctx, "rsync", "-az", "-e", "ssh "+strings.Join(sshOptions, " "),
-		string(r.Host)+":"+home+"/projects/"+project+"/"+path, filepath.Join(dir, filepath.Dir(path))+"/")
-	c.Stdout, c.Stderr = r.Out, r.Err
-	return c.Run()
 }
 
 const (
@@ -263,7 +239,7 @@ func (r Client) ClaudeLogin(ctx context.Context, token string) error {
 // write puts content in a private file there, through stdin. dir and path are
 // already quoted for the shell.
 func (r Client) write(ctx context.Context, dir, path, content string) error {
-	args := append(append([]string{}, sshOptions...), string(r.Host),
+	args := append(options(), string(r.Host),
 		"umask 077; mkdir -p "+dir+" && cat > "+path)
 	c := exec.CommandContext(ctx, "ssh", args...)
 	c.Stdin, c.Stdout, c.Stderr = strings.NewReader(content), r.Out, r.Err
@@ -275,34 +251,15 @@ func (r Client) Claude(ctx context.Context, args []string) error {
 	return r.show(ctx, claudeScript(args))
 }
 
-// Deploy installs this same binary as the daemon there. sudo asks for the
-// password in this terminal.
+// Deploy installs the tentacles command as the daemon there.
 func (r Client) Deploy(ctx context.Context) error {
 	return r.sudo(ctx, "install")
 }
 
-// sudo copies this binary there and runs one of its commands as root.
-func (r Client) sudo(ctx context.Context, cmd string) error {
-	user, _, ok := strings.Cut(string(r.Host), "@")
-	if !ok {
-		return errors.New("the address must be user@mac")
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	const staged = ".cache/tentacles-new"
-	// Maintenance keeps an older daemon from killing the installation. The
-	// new one starts in maintenance too.
-	if _, err := r.read(ctx, "mkdir -p .cache; [ ! -S /var/run/tentacles.sock ] || "+tentaclesBin+" off"); err != nil {
-		return err
-	}
-	cp := exec.CommandContext(ctx, "scp", append(append([]string{"-q"}, sshOptions...), self, string(r.Host)+":"+staged)...)
-	cp.Stderr = r.Err
-	if err := cp.Run(); err != nil {
-		return fmt.Errorf("copying the binary failed: %w", err)
-	}
-	return r.interactive(ctx, "ssh", "-t", string(r.Host), "sudo ./"+staged+" "+cmd+" --user "+Quote(user))
+// Prepare gives a new Mac its SSH rules and daemon. The key must be let in
+// first.
+func (r Client) Prepare(ctx context.Context) error {
+	return r.sudo(ctx, "prepare")
 }
 
 func (r Client) interactive(ctx context.Context, name string, args ...string) error {
@@ -313,12 +270,17 @@ func (r Client) interactive(ctx context.Context, name string, args ...string) er
 
 // Setup connects to a new Mac and prepares it: SSH key, SSH rules and daemon.
 func (r Client) Setup(ctx context.Context) error {
-	fmt.Fprintln(r.Out, "1/2 SSH key")
-	if err := r.ensureKey(ctx); err != nil {
-		return err
+	r.say("1/2 SSH key")
+	if !r.reachable(ctx) {
+		if err := r.EnsureKey(ctx); err != nil {
+			return err
+		}
+		if err := r.LetIn(ctx); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintln(r.Out, "2/2 System (asks for the other Mac's user password)")
-	return r.sudo(ctx, "prepare")
+	r.say("2/2 System (asks for the other Mac's user password)")
+	return r.Prepare(ctx)
 }
 
 func (r Client) reachable(ctx context.Context) bool {
@@ -327,61 +289,59 @@ func (r Client) reachable(ctx context.Context) bool {
 	return c.Run() == nil
 }
 
-func (r Client) ensureKey(ctx context.Context) error {
-	if r.reachable(ctx) {
-		return nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	key := filepath.Join(home, ".ssh", "id_ed25519")
-	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
-		if err := r.interactive(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key); err != nil {
-			return err
-		}
-	}
-	if err := r.interactive(ctx, "ssh-copy-id", "-i", key+".pub", string(r.Host)); err != nil {
-		return errors.New("could not log in: check that Remote Login is on and that the user and password are right")
-	}
-	if !r.reachable(ctx) {
-		return fmt.Errorf("the key was copied but does not log in on its own; if %s has a passphrase, run: ssh-add --apple-use-keychain %s", key, key)
-	}
-	return nil
-}
-
 const extensionDir = `"$HOME/.tentacles/extensions"`
 
-// extendScript installs an extension that was copied to name.new, unless it
-// already works, and keeps it for Check only once it does.
-func extendScript(name string, settings [][2]string) string {
+// extendHead goes to the extension that was copied to name.new.
+func extendHead(name string, settings [][2]string) string {
 	s := "set -eu; cd " + extensionDir + "; " + setPath
 	for _, kv := range settings {
 		s += "export " + kv[0] + "=" + Quote(kv[1]) + "; "
 	}
-	return s + ". ./" + name + ".new; " +
-		"if check; then echo 'already working'; else install; check || { echo 'installed, but its check fails' >&2; exit 1; }; echo 'installed'; fi; " +
+	return s + ". ./" + name + ".new; "
+}
+
+// extendTail runs install between before and the check that it worked, unless
+// the extension already works, and keeps it for Check only once it does.
+func extendTail(name, before, install string) string {
+	return "if check; then echo 'already working'; else " + before + install + "; check || { echo 'installed, but its check fails' >&2; exit 1; }; echo 'installed'; fi; " +
 		"mv " + name + ".new " + name + ".sh"
 }
 
-// Extend installs an extension there. It has a terminal, so the script can
-// use sudo.
+func extendScript(name string, settings [][2]string) string {
+	return extendHead(name, settings) + extendTail(name, "", "install")
+}
+
+var extensionName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// Extend installs an extension there, printing what it says to Out as it
+// goes. The script may use sudo.
 func (r Client) Extend(ctx context.Context, name, script string, settings [][2]string) error {
-	if _, err := r.read(ctx, job("allowed")); err != nil {
+	if !extensionName.MatchString(name) {
+		return fmt.Errorf("invalid extension name: %q", name)
+	}
+	if _, err := r.forwarded(ctx, job("allowed")); err != nil {
 		return err
 	}
 	if err := r.write(ctx, extensionDir, `"$HOME/.tentacles/extensions/`+name+`.new"`, script); err != nil {
 		return err
 	}
-	return r.interactive(ctx, "ssh", "-t", string(r.Host), "/bin/sh -c "+Quote(extendScript(name, settings)))
+	if r.Password != nil {
+		return r.extendWithPassword(ctx, name, settings)
+	}
+	args := append(isolation(), "-t", string(r.Host), "/bin/sh -c "+Quote(extendScript(name, settings)))
+	return r.interactive(ctx, "ssh", args...)
 }
 
-const checkScript = "cd " + extensionDir + ` 2>/dev/null || exit 0; ` + setPath + `bad=0
-for f in *.sh; do
+const (
+	checkHead = "cd " + extensionDir + ` 2>/dev/null || exit 0; ` + setPath + `bad=0
+for f in `
+	checkTail = `; do
 	[ -e "$f" ] || continue
 	if (. "./$f"; check) >/dev/null 2>&1; then echo "ok      ${f%.sh}"; else echo "FAILED  ${f%.sh}"; bad=1; fi
 done
 exit $bad`
+	checkScript = checkHead + "*.sh" + checkTail
+)
 
 // Check runs the check of every extension installed there.
 func (r Client) Check(ctx context.Context) error {

@@ -91,6 +91,14 @@ var skill []byte
 var daemonSocket = ctl.Socket
 
 func main() {
+	// ssh runs this program to ask for a password (remote.Client.LetIn). Its
+	// arguments are ssh's question, so nothing else may read them first.
+	if socket := os.Getenv("TENTACLES_ASKPASS"); socket != "" {
+		if err := remote.AskPass(socket, strings.Join(os.Args[1:], " "), os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "tentacles:", err)
 		os.Exit(1)
@@ -302,7 +310,7 @@ func extend(ctx context.Context, r remote.Client, args []string) error {
 
 // runJob is the side of the job commands that runs on the borrowed Mac.
 func runJob(args []string) error {
-	home, err := os.UserHomeDir()
+	dir, err := home.Dir()
 	if err != nil {
 		return err
 	}
@@ -310,7 +318,7 @@ func runJob(args []string) error {
 	if err != nil {
 		return err
 	}
-	s := jobs.Store{Dir: filepath.Join(home, ".tentacles"), Supervise: []string{self, "job", "supervise"}}
+	s := jobs.Store{Dir: filepath.Join(dir, ".tentacles"), Supervise: []string{self, "job", "supervise"}}
 	if len(args) == 0 {
 		return errors.New("missing job command")
 	}
@@ -447,11 +455,11 @@ func listMacs(l *macs.List) error {
 }
 
 func installSkill() (string, error) {
-	home, err := os.UserHomeDir()
+	dir, err := home.Dir()
 	if err != nil {
 		return "", err
 	}
-	p := filepath.Join(home, ".claude", "skills", "tentacles", "SKILL.md")
+	p := filepath.Join(dir, ".claude", "skills", "tentacles", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return "", err
 	}
