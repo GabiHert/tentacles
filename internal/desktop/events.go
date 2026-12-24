@@ -1,0 +1,224 @@
+package desktop
+
+// What the icon says and what is worth a notification. Both only look at the
+// state, so a table can test every case.
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Icon is what the menu bar item says.
+type Icon struct {
+	Jobs     int    // running now, shown as a number
+	NeedsYou bool   // a red dot
+	Dimmed   bool   // no Mac takes jobs
+	Label    string // for VoiceOver and the tooltip
+}
+
+// Notification is one message for macOS. A later one with the same ID
+// replaces it, and Payload comes back to Open when it is clicked.
+type Notification struct {
+	ID, Title, Body, Button, Payload string
+}
+
+// Buttons are every button a notification may have.
+var Buttons = []string{"Output", "Details", "Run again", "Repair"}
+
+// takesJobs says whether a Mac in this mode takes jobs; live, whether it
+// tells what they are doing.
+func takesJobs(mode string) bool { return mode == "working" || mode == "maintenance" }
+func live(mode string) bool      { return takesJobs(mode) || mode == "stopped" }
+
+func running(state string) bool { return state == "running" || state == "cancelling" }
+
+// IconFor is the icon for a state. opened is when the popover or the window
+// was last looked at.
+func IconFor(s State, opened time.Time) Icon {
+	i := Icon{Dimmed: true, NeedsYou: updateOut(s.App.Update)}
+	for _, m := range s.Macs {
+		if takesJobs(m.Mode) {
+			i.Dimmed = false
+		}
+		for _, j := range m.Jobs {
+			if live(m.Mode) && running(j.State) {
+				i.Jobs++
+			}
+			if j.State == "interrupted" && j.Ended != nil && j.Ended.After(opened) {
+				i.NeedsYou = true
+			}
+		}
+		if slices.ContainsFunc(m.Extensions, func(e Extension) bool { return e.State == "fails" }) {
+			i.NeedsYou = true
+		}
+	}
+	switch {
+	case i.NeedsYou:
+		i.Label = "tentacles needs you"
+	case i.Jobs == 1:
+		i.Label = "tentacles, 1 job running"
+	case i.Jobs > 1:
+		i.Label = "tentacles, " + strconv.Itoa(i.Jobs) + " jobs running"
+	case i.Dimmed:
+		i.Label = "tentacles, no Mac to send to"
+	default:
+		i.Label = "tentacles, ready"
+	}
+	return i
+}
+
+func updateOut(u Update) bool {
+	return u.Latest != "" && (u.State == "new" || u.State == "failed")
+}
+
+// Notifications are what happened between two states. since is when the app
+// started: an interruption from before it is not worth bringing up again.
+func Notifications(old, new State, since time.Time) []Notification {
+	if !new.App.Settings.Notify {
+		return nil
+	}
+	var out []Notification
+	for _, m := range new.Macs {
+		i := slices.IndexFunc(old.Macs, func(o Mac) bool { return o.Alias == m.Alias })
+		// Before a first answer nothing is known, so nothing is news.
+		if i >= 0 && old.Macs[i].LastSeen != nil {
+			out = append(out, macNews(old.Macs[i], m, since)...)
+		}
+	}
+	if u := new.App.Update; u.State == "new" && (old.App.Update.State != "new" || old.App.Update.Latest != u.Latest) {
+		body := "Open tentacles to install it"
+		if new.App.Settings.AutoUpdate {
+			body = "Installs when no window is open"
+		}
+		out = append(out, Notification{ID: "update/" + u.Latest, Title: "tentacles " + u.Latest + " is out", Body: body})
+	}
+	return out
+}
+
+func macNews(old, m Mac, since time.Time) []Notification {
+	var out []Notification
+	note := func(id, title, body, button string, to Show) {
+		to.View, to.Mac = "mac", m.Alias
+		out = append(out, Notification{ID: m.Alias + "/" + id, Title: title, Body: body, Button: button, Payload: payload(to)})
+	}
+	for _, j := range m.Jobs {
+		was := slices.IndexFunc(old.Jobs, func(o Job) bool { return o.Name == j.Name })
+		if j.Ended == nil || was >= 0 && !running(old.Jobs[was].State) {
+			continue
+		}
+		took := duration(j.Ended.Sub(j.Started))
+		output := Show{Tab: "jobs", Job: j.Name}
+		switch j.State {
+		case "succeeded":
+			note(j.Name, "Job succeeded on "+m.Alias, j.Command+" in "+j.Project+", "+took, "Output", output)
+		case "failed":
+			note(j.Name, "Job failed on "+m.Alias, fmt.Sprintf("%s in %s, exit code %d", j.Command, j.Project, j.ExitCode), "Output", output)
+		case "interrupted":
+			body := "It stopped after " + took + " of " + j.Command
+			switch j.Cause {
+			case "lid":
+				body = "Its lid was opened after " + took + " of " + j.Command
+			case "charger":
+				body = "Its charger was unplugged after " + took + " of " + j.Command
+			}
+			note(j.Name, m.Alias+" stopped, and so did your job", body, "Details", Show{Tab: "overview"})
+		}
+	}
+	if old.Mode != "working" && m.Mode == "working" && len(old.Jobs) > 0 && len(m.Jobs) > 0 {
+		// The newest job, already known as interrupted.
+		if j := m.Jobs[0]; j.State == "interrupted" && old.Jobs[0].Name == j.Name && old.Jobs[0].State == "interrupted" &&
+			j.Ended != nil && j.Ended.After(since) {
+			note(j.Name+"/again", m.Alias+" is working again", "You can run "+j.Command+" once more", "Run again",
+				Show{Tab: "jobs", Job: j.Name, Dialog: "newjob"})
+		}
+	}
+	// The guard restarts during an update.
+	if old.Mode != "unprotected" && m.Mode == "unprotected" && m.VersionState != "updating" {
+		note("unprotected", m.Alias+" is unprotected", "Its guard stopped answering. New jobs are blocked", "Repair",
+			Show{Tab: "overview", Dialog: "repair"})
+	}
+	return out
+}
+
+func payload(s Show) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func parsePayload(p string) (Show, bool) {
+	var s Show
+	return s, json.Unmarshal([]byte(p), &s) == nil && s.View != ""
+}
+
+// duration is "less than a minute", "14 min", "1 h 48 min" or "2 days, 4 hours".
+func duration(d time.Duration) string {
+	plural := func(n int, word string) string {
+		if n == 1 {
+			return "1 " + word
+		}
+		return strconv.Itoa(n) + " " + word + "s"
+	}
+	min := int(d / time.Minute)
+	switch hours := min / 60; {
+	case min < 1:
+		return "less than a minute"
+	case hours == 0:
+		return fmt.Sprintf("%d min", min)
+	case hours < 24:
+		return strings.TrimSuffix(fmt.Sprintf("%d h %d min", hours, min%60), " 0 min")
+	case hours%24 == 0:
+		return plural(hours/24, "day")
+	default:
+		return plural(hours/24, "day") + ", " + plural(hours%24, "hour")
+	}
+}
+
+// versionState compares the version of a Mac with the app's. A dev build is
+// never older than anything, and a newer Mac counts as current.
+func versionState(app, mac string) string {
+	mac = strings.TrimPrefix(mac, "v")
+	switch {
+	case mac == "":
+		return "unknown"
+	case older(mac, app):
+		return "old"
+	}
+	return "current"
+}
+
+// older compares semantic versions; one that does not parse is never older,
+// and nothing is older than it.
+func older(a, b string) bool {
+	x, xpre, ok1 := semver(a)
+	y, ypre, ok2 := semver(b)
+	if !ok1 || !ok2 {
+		return false
+	}
+	if c := slices.Compare(x, y); c != 0 {
+		return c < 0
+	}
+	return xpre != "" && (ypre == "" || xpre < ypre)
+}
+
+func semver(v string) (parts []int, pre string, ok bool) {
+	v, _, _ = strings.Cut(strings.TrimPrefix(v, "v"), "+")
+	v, pre, _ = strings.Cut(v, "-")
+	for _, s := range strings.Split(v, ".") {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return nil, "", false
+		}
+		parts = append(parts, n)
+	}
+	return parts, pre, len(parts) == 3
+}
+
+// loginAllowed is true for an installed app: a login item made by any other
+// copy would open that one.
+func loginAllowed(exe, home string, isolated bool) bool {
+	return !isolated && (strings.HasPrefix(exe, "/Applications/") || strings.HasPrefix(exe, home+"/Applications/"))
+}
