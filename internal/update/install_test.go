@@ -47,7 +47,9 @@ func runInstall(t *testing.T, newApp, dest, open string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	// Generous: a loaded Mac makes each look at the process list slow. It returns
+	// as soon as the script is done.
+	deadline := time.Now().Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
 		b, _ := os.ReadFile(logPath)
 		if s := string(b); strings.Contains(s, "install: done") || strings.Contains(s, "restored the previous version") {
