@@ -20,7 +20,7 @@ Good to know:
 
 - The job runs directly on macOS, in a copy of the folder. Keep its changes inside that folder. `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists are left out.
 - Each Mac runs one job at a time. It may have little memory and disk.
-- The state in `tentacles jobs` is `running`, `succeeded`, `failed (exit code N)`, `killed` or `interrupted`. The last two usually mean that someone opened the lid or unplugged the Mac. The job does not restart on its own.
+- The state in `tentacles jobs` is `running`, `succeeded`, `cancelled`, `failed (exit code N)`, `killed` or `interrupted`. `cancelled` means someone ran `tentacles cancel`. The last two usually mean that someone opened the lid or unplugged the Mac. The job does not restart on its own.
 - The other Mac may lack a tool the job needs, such as Node or Docker. `tentacles check` shows what was added to it and whether it works; see Extensions below.
 - `no answer` means the Mac is asleep, off the network, waiting for a password after a restart, or does not have tentacles installed. Tell the user instead of retrying.
 

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"tentacles/internal/ctl"
 	"tentacles/internal/daemon"
 	"tentacles/internal/extensions"
+	"tentacles/internal/home"
 	"tentacles/internal/install"
 	"tentacles/internal/jobs"
 	"tentacles/internal/macs"
@@ -31,6 +33,8 @@ import (
 	"tentacles/internal/policy"
 	"tentacles/internal/prepare"
 	"tentacles/internal/remote"
+	"tentacles/internal/report"
+	"tentacles/internal/stats"
 )
 
 const usage = `usage: tentacles [-m alias] <command>
@@ -83,6 +87,9 @@ var version = "dev"
 //go:embed skill/SKILL.md
 var skill []byte
 
+// daemonSocket is a variable so that tests never reach a real daemon.
+var daemonSocket = ctl.Socket
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "tentacles:", err)
@@ -126,6 +133,11 @@ func run(args []string) error {
 		return listExtensions(rest)
 	case "job": // run by the other Mac, over SSH
 		return runJob(rest)
+	case "report": // run by the other Mac, over SSH
+		if len(rest) != 0 {
+			return errors.New("too many arguments")
+		}
+		return printReport()
 	case "add", "macs", "use", "remove":
 		return manage(cmd, rest)
 	case "version":
@@ -362,6 +374,20 @@ func allowed() error {
 	return nil
 }
 
+// printReport tells the other Mac how this one is doing.
+func printReport() error {
+	dir, err := home.Dir()
+	if err != nil {
+		return err
+	}
+	r, err := report.Build(report.Source{Version: version, Home: dir,
+		Status: func() (report.Status, error) { return ctl.Call(daemonSocket, "status") }})
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(r)
+}
+
 // manage changes or shows the list of borrowed Macs.
 func manage(cmd string, args []string) error {
 	path, err := macs.DefaultPath()
@@ -548,7 +574,7 @@ func runDaemon(args []string) error {
 	if *dry {
 		sys = &daemon.DryRun{Mac: mac}
 	}
-	d := &daemon.Daemon{Sys: sys, StatePath: *statePath, Now: time.Now}
+	d := &daemon.Daemon{Sys: sys, StatePath: *statePath, Now: time.Now, Version: version, Sampler: stats.New(u.HomeDir)}
 	if err := d.Load(); err != nil {
 		// Protecting the owner matters more than remembering maintenance.
 		log.Printf("state ignored: %v", err)

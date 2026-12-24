@@ -81,14 +81,24 @@ func TestCancelKillsStubbornJobAndChildren(t *testing.T) {
 	s := store(t)
 	name := start(t, s, `trap "" TERM; (while :; do sleep 0.2; date > alive; done) & wait; sleep 60`)
 	time.Sleep(time.Second)
-	if err := s.Cancel(name, 500*time.Millisecond); err != nil {
+	done := make(chan error)
+	go func() { done <- s.Cancel(name, 500*time.Millisecond) }()
+	time.Sleep(200 * time.Millisecond)
+	if all, err := s.List(); err != nil || !all[0].Cancelling || all[0].Result != "running" {
+		t.Fatal(all, err)
+	}
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Logs(new(bytes.Buffer), name, 0, true); err != nil { // waits for the end
 		t.Fatal(err)
 	}
-	if got := state(t, s); got != "killed" {
+	if got := state(t, s); got != "cancelled" {
 		t.Fatal(got)
+	}
+	var list bytes.Buffer
+	if err := s.Print(&list); err != nil || !strings.Contains(list.String(), "  cancelled  ") {
+		t.Fatal(list.String(), err)
 	}
 	alive := filepath.Join(s.projectDir("p"), "alive")
 	os.Remove(alive)
@@ -142,5 +152,22 @@ func TestNamesStayInside(t *testing.T) {
 	s := store(t)
 	if s.Ready("../x") == nil || s.Ready("") == nil || s.Cancel("../p", 0) == nil || s.Logs(new(bytes.Buffer), "../../etc", 0, false) == nil {
 		t.Fatal("accepted a path as a name")
+	}
+}
+
+// Cancelled even when the supervisor died before writing it down.
+func TestCancelledSurvivesTheSupervisor(t *testing.T) {
+	s := store(t)
+	if err := os.MkdirAll(s.jobDir("p-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.save(Job{Name: "p-1", Project: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.cancelPath("p-1"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, s); got != "cancelled" {
+		t.Fatal(got)
 	}
 }

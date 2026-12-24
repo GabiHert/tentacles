@@ -125,6 +125,8 @@ Then run `tentacles extend node`. The script runs on the borrowed Mac, as the jo
 
 On the charger, sleep stays off even with the lid open. Otherwise the Mac would fall asleep as the lid closes. Without the charger, sleep goes back to normal in every mode.
 
+The daemon also keeps the last 20 times it stopped the jobs, and why (lid or charger), and measures the processor, the memory and the disk used by jobs, apart from the watch.
+
 **Careful:** "stopped" also ends the job user's own screen session, with any unsaved work. Run `tentacles off` before logging in as that user.
 
 The daemon spares:
@@ -169,6 +171,7 @@ To publish a version, with `main` already pushed: `scripts/release.sh v0.5.0`.
 | `internal/macs` | the list of Macs and aliases |
 | `internal/remote` | everything done over SSH, from your Mac |
 | `internal/jobs` | running jobs, on the borrowed Mac |
+| `internal/stats`, `report` | how busy the borrowed Mac is, and what it tells yours |
 | `internal/extensions` | finding extensions, and the built-in ones |
 | `internal/mcpserver` | the MCP tools |
 | `internal/prepare` | SSH rules and daemon on a new Mac |

@@ -1,0 +1,141 @@
+package report
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"tentacles/internal/jobs"
+)
+
+// stopWindow is how close to a stop a killed job must have ended to have been
+// killed by it.
+const stopWindow = 5 * time.Second
+
+// Report is what "tentacles report" prints.
+type Report struct {
+	Version     string   `json:"version"`
+	Status      *Status  `json:"status"` // null when the daemon did not answer
+	StatusError string   `json:"status_error,omitempty"`
+	Jobs        []Job    `json:"jobs"` // newest first
+	Extensions  []string `json:"extensions"`
+	Claude      Claude   `json:"claude"`
+}
+
+type Job struct {
+	Name    string   `json:"name"`
+	Project string   `json:"project"`
+	Command []string `json:"command"`
+	// State is running, cancelling, cancelled, succeeded, failed or interrupted.
+	State    string    `json:"state"`
+	ExitCode int       `json:"exit_code"`
+	Cause    string    `json:"cause,omitempty"` // of an interruption: lid or charger
+	Started  time.Time `json:"started"`
+	Ended    time.Time `json:"ended,omitzero"`
+}
+
+// Text is the command as the person typed it.
+func (j Job) Text() string {
+	if c := j.Command; len(c) == 3 && c[1] == "-c" && (filepath.Base(c[0]) == "sh" || filepath.Base(c[0]) == "zsh") {
+		return c[2]
+	}
+	return strings.Join(j.Command, " ")
+}
+
+type Claude struct {
+	Installed bool `json:"installed"`
+	SignedIn  bool `json:"signed_in"`
+}
+
+// Source is where a report comes from.
+type Source struct {
+	Version string
+	Home    string // the job user's
+	Status  func() (Status, error)
+	// ClaudeDirs are where Claude Code may be; empty means where installers
+	// put it.
+	ClaudeDirs []string
+}
+
+// Build gathers the report on the borrowed Mac.
+func Build(src Source) (Report, error) {
+	r := Report{Version: src.Version, Jobs: []Job{}, Extensions: []string{}}
+	var stops []Stop
+	if s, err := src.Status(); err != nil {
+		r.StatusError = err.Error()
+	} else {
+		r.Status, stops = &s, s.Stops
+	}
+
+	dir := filepath.Join(src.Home, ".tentacles")
+	all, err := jobs.Store{Dir: dir}.List()
+	if err != nil {
+		return r, err
+	}
+	for _, j := range all {
+		r.Jobs = append(r.Jobs, describe(j, stops))
+	}
+
+	files, err := os.ReadDir(filepath.Join(dir, "extensions"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return r, err
+	}
+	for _, f := range files {
+		if name, ok := strings.CutSuffix(f.Name(), ".sh"); ok {
+			r.Extensions = append(r.Extensions, name)
+		}
+	}
+
+	dirs := src.ClaudeDirs
+	if len(dirs) == 0 {
+		dirs = []string{filepath.Join(src.Home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"}
+	}
+	for _, d := range dirs {
+		if _, err := os.Stat(filepath.Join(d, "claude")); err == nil {
+			r.Claude.Installed = true
+		}
+	}
+	// Only whether the token is there: it is never read.
+	_, err = os.Stat(filepath.Join(src.Home, ".config", "tentacles", "claude-token"))
+	r.Claude.SignedIn = err == nil
+	return r, nil
+}
+
+// describe turns how the supervisor recorded a job into what happened to it.
+// stops are oldest first.
+func describe(j jobs.Job, stops []Stop) Job {
+	out := Job{Name: j.Name, Project: j.Project, Command: j.Command, State: j.Result, Started: j.Started, Ended: j.Ended}
+	switch {
+	case j.Result == "running":
+		if j.Cancelling {
+			out.State = "cancelling"
+		}
+	case j.Result == "killed":
+		out.State, out.ExitCode = "failed", 128+9
+		for _, s := range stops {
+			if j.Ended.Sub(s.At).Abs() <= stopWindow {
+				out.State, out.ExitCode, out.Cause = "interrupted", 0, s.Cause
+				break
+			}
+		}
+	case j.Result == "interrupted": // no one saw it end
+		for _, s := range stops {
+			if !s.At.Before(j.Started) {
+				out.Ended, out.Cause = s.At, s.Cause
+				break
+			}
+		}
+	case strings.HasPrefix(j.Result, "failed"):
+		out.State, out.ExitCode = "failed", 127 // it could not even start
+		if code, ok := strings.CutPrefix(j.Result, "failed (exit code "); ok {
+			if n, err := strconv.Atoi(strings.TrimSuffix(code, ")")); err == nil {
+				out.ExitCode = n
+			}
+		}
+	}
+	return out
+}

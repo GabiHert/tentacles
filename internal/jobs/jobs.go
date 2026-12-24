@@ -26,6 +26,8 @@ type Job struct {
 	Ended   time.Time `json:"ended,omitzero"`
 	PID     int       `json:"pid,omitempty"` // also the process group
 	Result  string    `json:"result,omitempty"`
+	// Cancelling is true while a running job is being asked to stop.
+	Cancelling bool `json:"-"`
 }
 
 // Store keeps jobs and project copies under Dir.
@@ -41,6 +43,14 @@ var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
 func (s Store) projectDir(p string) string    { return filepath.Join(s.Dir, "projects", p) }
 func (s Store) jobDir(name string) string     { return filepath.Join(s.Dir, "jobs", name) }
 func (s Store) outputPath(name string) string { return filepath.Join(s.jobDir(name), "output.log") }
+
+// cancelPath exists once someone asked for the job to be cancelled.
+func (s Store) cancelPath(name string) string { return filepath.Join(s.jobDir(name), "cancel") }
+
+func (s Store) cancelled(name string) bool {
+	_, err := os.Stat(s.cancelPath(name))
+	return err == nil
+}
 
 // lock takes the only job slot. The supervisor inherits the open file, so the
 // slot frees itself however the supervisor dies.
@@ -162,6 +172,9 @@ func (s Store) Run(name string) error {
 		_ = syscall.Kill(-j.PID, syscall.SIGKILL)
 	}
 	j.Ended, j.Result = time.Now(), result(err)
+	if s.cancelled(j.Name) {
+		j.Result = "cancelled"
+	}
 	return s.save(j)
 }
 
@@ -223,9 +236,13 @@ func (s Store) List() ([]Job, error) {
 			continue // not a job, or one that never got to start
 		}
 		if j.Result == "" {
-			j.Result = "interrupted"
-			if j.Name == running {
-				j.Result = "running"
+			switch {
+			case j.Name == running:
+				j.Result, j.Cancelling = "running", s.cancelled(j.Name)
+			case s.cancelled(j.Name):
+				j.Result = "cancelled"
+			default:
+				j.Result = "interrupted"
 			}
 		}
 		all = append(all, j)
@@ -331,6 +348,10 @@ func (s Store) Cancel(name string, grace time.Duration) error {
 	isRunning := func() bool { r, err := s.running(); return err == nil && r == name }
 	if !isRunning() || j.PID == 0 {
 		return fmt.Errorf("%s is not running", name)
+	}
+	// Written first, so that the supervisor knows why the job ended.
+	if err := os.WriteFile(s.cancelPath(name), nil, 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "tentacles:", err) // cancel all the same
 	}
 	_ = syscall.Kill(-j.PID, syscall.SIGTERM)
 	for end := time.Now().Add(grace); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {

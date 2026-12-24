@@ -9,10 +9,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tentacles/internal/policy"
+	"tentacles/internal/report"
 	"tentacles/internal/sensors"
 )
 
@@ -21,6 +24,9 @@ const (
 	// maxFailures is how many failed readings in a row are tolerated before
 	// assuming the lid is open and the charger is out.
 	maxFailures = 3
+	// SampleInterval is how often the Mac's load is measured.
+	SampleInterval = 5 * time.Second
+	maxStops       = 20
 )
 
 // System is everything the daemon does to the Mac.
@@ -31,48 +37,74 @@ type System interface {
 	KillJobs() (int, error)
 }
 
-type Status struct {
-	Mode             policy.Mode `json:"mode"`
-	LidClosed        bool        `json:"lid_closed"`
-	OnAC             bool        `json:"on_ac"`
-	MaintenanceUntil time.Time   `json:"maintenance_until,omitzero"`
-	SensorError      string      `json:"sensor_error,omitempty"`
+// Status is defined apart so that the other side can read it too.
+type Status = report.Status
+
+// Sampler measures the Mac's load. It may be slow or never answer.
+type Sampler interface {
+	Sample() (report.Stats, error)
 }
 
 type Daemon struct {
 	Sys       System
 	StatePath string
 	Now       func() time.Time
+	Version   string
+	Sampler   Sampler // optional
+
+	// stats is apart from mu: the sampler must never make the watch wait.
+	stats     atomic.Pointer[report.Stats]
+	sampleErr string // only the sampling goroutine uses it
 
 	mu       sync.Mutex
 	until    time.Time
 	failures int
 	status   Status
+	stops    []report.Stop
 }
 
 type state struct {
-	MaintenanceUntil time.Time `json:"maintenance_until,omitzero"`
+	MaintenanceUntil time.Time     `json:"maintenance_until,omitzero"`
+	Stops            []report.Stop `json:"stops,omitempty"`
 }
 
-// Load restores maintenance, so a restarted daemon does not end it early.
+// Load restores maintenance, so a restarted daemon does not end it early, and
+// the history of stops.
 func (d *Daemon) Load() error {
-	b, err := os.ReadFile(d.StatePath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	s, err := readState(d.StatePath)
 	if err != nil {
 		return err
 	}
-	var s state
-	if err := json.Unmarshal(b, &s); err != nil {
-		return err
-	}
 	d.until = policy.ClampMaintenance(s.MaintenanceUntil, d.Now())
+	d.stops = s.Stops[max(0, len(s.Stops)-maxStops):]
 	return nil
 }
 
+func readState(path string) (state, error) {
+	var s state
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return state{}, err
+	}
+	return s, nil
+}
+
+// SaveMaintenance sets the deadline and keeps the rest of the state file, so
+// that installing a new version does not forget the stops.
 func SaveMaintenance(path string, until time.Time) error {
-	b, err := json.Marshal(state{until})
+	s, _ := readState(path) // a broken file is replaced
+	s.MaintenanceUntil = until
+	return writeState(path, s)
+}
+
+func writeState(path string, s state) error {
+	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
@@ -87,6 +119,11 @@ func SaveMaintenance(path string, until time.Time) error {
 }
 
 func (d *Daemon) Run(ctx context.Context) {
+	if d.Sampler != nil {
+		// On its own: a slow sample must not delay a kill. It is not waited
+		// for, since it may never return.
+		go d.sample(ctx, d.Sampler)
+	}
 	t := time.NewTicker(Interval)
 	defer t.Stop()
 	for {
@@ -97,6 +134,38 @@ func (d *Daemon) Run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+func (d *Daemon) sample(ctx context.Context, s Sampler) {
+	t := time.NewTicker(SampleInterval)
+	defer t.Stop()
+	for {
+		d.sampleOnce(s)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (d *Daemon) sampleOnce(s Sampler) {
+	// A bug in measuring must not take the watch down with it.
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("stats failed: %v", p)
+		}
+	}()
+	v, err := s.Sample()
+	if err != nil {
+		if err.Error() != d.sampleErr {
+			d.sampleErr = err.Error()
+			log.Printf("stats failed: %v", err)
+		}
+		return
+	}
+	d.sampleErr = ""
+	d.stats.Store(&v)
 }
 
 func (d *Daemon) Tick() {
@@ -133,6 +202,15 @@ func (d *Daemon) tick() {
 	if dec.Mode != d.status.Mode {
 		log.Printf("mode: %s (lid closed=%t, on charger=%t)", dec.Mode, r.LidClosed, r.OnAC)
 	}
+	// Only a stop that ends jobs counts: not starting up already stopped.
+	stopped := dec.Mode == policy.Stopped && (d.status.Mode == policy.Working || d.status.Mode == policy.Maintenance)
+	if stopped {
+		cause := "charger"
+		if !r.LidClosed {
+			cause = "lid"
+		}
+		d.stops = append(d.stops[max(0, len(d.stops)+1-maxStops):], report.Stop{At: now, Cause: cause})
+	}
 	d.status.Mode, d.status.LidClosed, d.status.OnAC = dec.Mode, r.LidClosed, r.OnAC
 	d.status.MaintenanceUntil = d.until
 
@@ -150,6 +228,9 @@ func (d *Daemon) tick() {
 		if err != nil {
 			log.Printf("error killing jobs: %v", err)
 		}
+	}
+	if stopped {
+		d.save() // after the kill: the disk may be slow
 	}
 	if !dec.KeepAwake && r.SleepDisabled {
 		if err := d.Sys.SetSleepDisabled(false); err != nil {
@@ -172,7 +253,7 @@ func (d *Daemon) Off() (Status, error) {
 	defer d.mu.Unlock()
 	err := d.setMaintenance(d.Now().Add(policy.MaxMaintenance))
 	d.tick()
-	return d.status, err
+	return d.snapshot(), err
 }
 
 // On ends maintenance. With the lid open, the jobs die before it returns.
@@ -181,18 +262,29 @@ func (d *Daemon) On() (Status, error) {
 	defer d.mu.Unlock()
 	err := d.setMaintenance(time.Time{})
 	d.tick()
-	return d.status, err
+	return d.snapshot(), err
 }
 
 func (d *Daemon) Status() (Status, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.status, nil
+	return d.snapshot(), nil
+}
+
+// snapshot is safe to read after the lock is released.
+func (d *Daemon) snapshot() Status {
+	s := d.status
+	s.Version, s.Stats, s.Stops = d.Version, d.stats.Load(), slices.Clone(d.stops)
+	return s
 }
 
 func (d *Daemon) setMaintenance(until time.Time) error {
 	d.until = until
-	err := SaveMaintenance(d.StatePath, until)
+	return d.save()
+}
+
+func (d *Daemon) save() error {
+	err := writeState(d.StatePath, state{d.until, d.stops})
 	if err != nil {
 		log.Printf("could not save the state: %v", err)
 	}
