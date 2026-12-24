@@ -1,6 +1,6 @@
 # Build steps adapted from Hadron's Makefile.
 export PATH := $(HOME)/.gvm/pkgsets/go1.26.5/global/bin:$(HOME)/.gvm/gos/go1.26.5/bin:$(HOME)/.nvm/versions/node/v24.16.0/bin:$(PATH)
-.PHONY: build demo frontend test test-go test-fe release
+.PHONY: build demo frontend test test-go test-fe e2e release
 
 APP := build/bin/Tentacles.app
 FRONTEND := app/frontend
@@ -37,6 +37,10 @@ test-fe: frontend
 	TENTACLES_HOME=$$(mktemp -d) npm --prefix $(FRONTEND) test
 
 test: test-go test-fe
+
+# make e2e clicks through the screens in Chrome, with the real service and fake Macs.
+e2e: frontend
+	TENTACLES_HOME=$$(mktemp -d) npm --prefix $(FRONTEND) run e2e
 
 # make release tests, builds, tags and publishes a GitHub release (see scripts/release.sh).
 # make release V=v0.5.0 picks the version; without V it is the next patch after the newest tag.
