@@ -25,8 +25,7 @@ type updates struct {
 	failed    bool // the check a person asked for found no network
 	looked    time.Time
 	checkedAt *time.Time
-	tried     string // the release already installed by itself, or tried
-	handed    bool   // to the installer: the app quits now
+	handed    bool // to the installer: the app quits now
 }
 
 func (u updates) view() Update {
@@ -68,11 +67,17 @@ func (s *Service) checkDue() {
 		u.looking, u.looked = true, now
 		s.spawn(func() { s.lookForUpdate(s.ctx, false) })
 	}
-	if s.cfg.AutoUpdate && u.view().State == "new" && u.tried != u.status.Latest &&
+	if s.cfg.AutoUpdate && u.view().State == "new" && s.cfg.Tried != u.status.Latest &&
 		!s.visible && s.acting == 0 && s.setup == nil {
-		u.tried = u.status.Latest
+		s.cfg.Tried = u.status.Latest
 		s.spawn(func() {
-			if err := s.d.Updater.Start(func() error { return s.handOver(false) }); err != nil {
+			// Noted on disk first: without that it would be tried after
+			// every restart.
+			err := s.saveSettings()
+			if err == nil {
+				err = s.d.Updater.Start(func() error { return s.handOver(false) })
+			}
+			if err != nil {
 				s.d.Log("update: %v", err)
 			}
 		})
