@@ -87,7 +87,7 @@ type (
 var actions = map[string]action{
 	"refresh":                  done((*Service).refresh),
 	"pause":                    done(func(s *Service, in oneMac) error { return s.control(in.Mac, "off") }),
-	"resume":                   done(func(s *Service, in oneMac) error { return s.control(in.Mac, "on") }),
+	"resume":                   done((*Service).resume),
 	"output":                   on((*Service).output),
 	"startJob":                 on((*Service).startJob),
 	"cancelJob":                done((*Service).cancelJob),
@@ -250,6 +250,33 @@ func (s *Service) control(alias, cmd string) error {
 	}
 	err = s.short(m, func(ctx context.Context) error { return s.client(m).Control(ctx, cmd) })
 	s.after(m)
+	return err
+}
+
+var errLidOpen = fail("lidopen", "That Mac may have its lid open: ending maintenance would stop everything there.")
+
+// resume ends maintenance, which on a Mac with its lid open kills its owner's
+// session. The last poll may be old, so the Mac is asked now; one that cannot
+// be asked may have it open. confirmed is the person's yes to that question.
+func (s *Service) resume(in struct {
+	Mac       string
+	Confirmed bool
+}) error {
+	if in.Confirmed {
+		return s.control(in.Mac, "on")
+	}
+	m, err := s.machine(in.Mac)
+	if err != nil {
+		return err
+	}
+	err = s.short(m, func(ctx context.Context) error {
+		r, err := s.client(m).Report(ctx)
+		if err != nil || r.Status == nil || !r.Status.LidClosed {
+			return errLidOpen
+		}
+		return s.client(m).Control(ctx, "on")
+	})
+	s.after(m) // shows what was found
 	return err
 }
 
