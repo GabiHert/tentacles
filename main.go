@@ -458,10 +458,7 @@ func installSkill() (string, error) {
 		return "", err
 	}
 	p := filepath.Join(dir, ".claude", "skills", "tentacles", "SKILL.md")
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return "", err
-	}
-	return p, os.WriteFile(p, skill.File, 0o644)
+	return p, skill.Install(p, skill.File)
 }
 
 func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) error {

@@ -8,6 +8,7 @@ import (
 
 func TestCode(t *testing.T) {
 	a, _ := setup(t)
+	a.Skill = []byte("ours")
 	skill := filepath.Join(a.Home, ".claude", "skills", "tentacles", "SKILL.md")
 	want := func(s string) {
 		t.Helper()
@@ -58,6 +59,7 @@ func TestCodeKeepsADifferentFile(t *testing.T) {
 	if read(t, skill) != "v2" || read(t, skill+".bak") != "mine" || read(t, skill+".bak.2") != "v1" {
 		t.Fatal("a file was lost")
 	}
+	a.Skill = []byte("v2")
 	if err := a.DisconnectCode(); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@
 package claudeapps
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"tentacles/internal/home"
+	"tentacles/skill"
 )
 
 const serverName = "tentacles"
@@ -24,6 +26,11 @@ const serverName = "tentacles"
 // ErrBadConfig means Claude Desktop's configuration is not the JSON expected,
 // so it was left as it is.
 var ErrBadConfig = errors.New("the Claude Desktop configuration is not valid JSON")
+
+// ErrBusy means the configuration changed under us every time we tried.
+var ErrBusy = errors.New("Claude Desktop kept changing its configuration, so nothing was changed. Try again in a moment.")
+
+var errChanged = errors.New("the file changed")
 
 // App is what the package needs to know and do about the Claude Desktop app.
 type App struct {
@@ -39,6 +46,7 @@ type Apps struct {
 	Command  string // the real path of the tentacles command
 	App      App
 	QuitWait time.Duration // how long Restart waits for Claude to quit
+	Skill    []byte        // the Claude Code skill we install
 }
 
 // New is for the person's own home, or TENTACLES_HOME. command is the real
@@ -48,7 +56,7 @@ func New(command string) (*Apps, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Apps{Home: dir, Command: command, App: realApp(dir), QuitWait: 15 * time.Second}, nil
+	return &Apps{Home: dir, Command: command, App: realApp(dir), QuitWait: 15 * time.Second, Skill: skill.File}, nil
 }
 
 // ConfigPath is Claude Desktop's configuration file.
@@ -220,7 +228,17 @@ func (a *Apps) entry() (server, bool, error) {
 }
 
 // change edits mcpServers and writes the file only if its content differs.
+// Claude writes the same file, so a change of its own starts us over.
 func (a *Apps) change(edit func(servers *object) error) error {
+	for range 5 {
+		if err := a.changeOnce(edit); !errors.Is(err, errChanged) {
+			return err
+		}
+	}
+	return ErrBusy
+}
+
+func (a *Apps) changeOnce(edit func(servers *object) error) error {
 	old, root, servers, err := a.load()
 	if err != nil {
 		return err
@@ -244,8 +262,9 @@ func (a *Apps) change(edit func(servers *object) error) error {
 }
 
 // replaceFile keeps a dated copy beside path, then writes next atomically with
-// the same permissions. A symlink stays one: its target is what changes.
-func replaceFile(path string, old, next []byte) error {
+// the same permissions. A symlink stays one: its target is what changes. It
+// gives errChanged if the file is no longer old just before the rename.
+func replaceFile(path string, old, next []byte) (err error) {
 	target, err := resolve(path)
 	if err != nil {
 		return err
@@ -256,9 +275,16 @@ func replaceFile(path string, old, next []byte) error {
 	case err == nil:
 		mode = fi.Mode().Perm()
 		if len(old) > 0 {
-			if err := backup(path, old, mode); err != nil {
-				return err
+			copied, err2 := backup(path, old, mode)
+			if err2 != nil {
+				return err2
 			}
+			// A copy of what was not replaced would only mislead.
+			defer func() {
+				if errors.Is(err, errChanged) {
+					_ = os.Remove(copied)
+				}
+			}()
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
@@ -266,7 +292,16 @@ func replaceFile(path string, old, next []byte) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	return writeAtomic(target, next, mode)
+	return writeAtomic(target, next, mode, func() error {
+		now, err := os.ReadFile(target)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if !bytes.Equal(now, old) {
+			return errChanged
+		}
+		return nil
+	})
 }
 
 // resolve follows the links of path, even to a file that does not exist yet.
@@ -285,7 +320,8 @@ func resolve(path string) (string, error) {
 	return to, nil
 }
 
-func backup(path string, body []byte, mode fs.FileMode) error {
+// backup returns the name of the copy it made.
+func backup(path string, body []byte, mode fs.FileMode) (string, error) {
 	base := strings.TrimSuffix(path, ".json") + ".backup-" + time.Now().Format("20060102-150405")
 	name := base + ".json"
 	for i := 2; ; i++ {
@@ -295,14 +331,15 @@ func backup(path string, body []byte, mode fs.FileMode) error {
 			continue
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		_, err = f.Write(body)
-		return errors.Join(err, f.Chmod(mode), f.Close())
+		return name, errors.Join(err, f.Chmod(mode), f.Close())
 	}
 }
 
-func writeAtomic(path string, body []byte, mode fs.FileMode) error {
+// writeAtomic renames a finished file over path, unless check, run last, says no.
+func writeAtomic(path string, body []byte, mode fs.FileMode, check func() error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tentacles-*")
 	if err != nil {
 		return err
@@ -312,6 +349,11 @@ func writeAtomic(path string, body []byte, mode fs.FileMode) error {
 	if err := errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err != nil {
 		return err
 	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	return os.Rename(f.Name(), path)
 }
 
@@ -319,5 +361,5 @@ func touch(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return writeAtomic(path, nil, 0o600)
+	return writeAtomic(path, nil, 0o600, nil)
 }
