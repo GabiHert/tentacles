@@ -93,6 +93,12 @@ describe('adding a Mac', () => {
     expect(w.sent('setupStop')).toEqual([{}]);
   });
 
+  it('shows a key this Mac already trusts, with its fingerprint', () => {
+    view(s(setup('verify', { known: true })));
+    has('office-mac.local answered with the key you already trust');
+    has('SHA256:[KEY FINGERPRINT OF THAT MAC]');
+  });
+
   it('tries a failed step again', async () => {
     const w = view(s(setup('preparing', { items: [item('key', 'done'), item('access', 'done'), item('guard', 'failed', { error: 'connection' })] })));
     has('The connection dropped. What is done stays, and trying again is safe.');

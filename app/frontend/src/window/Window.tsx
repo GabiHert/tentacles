@@ -32,6 +32,8 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const [tab, setTab] = useState<Tab>(initial.tab ?? 'overview');
   const [picked, setPicked] = useState(initial.job ?? '');
   const [toast, setToast] = useState(initial.toast ?? '');
+  // The view the person left for the setup, to go back to.
+  const [from, setFrom] = useState<'mac' | 'claude'>();
 
   const mac = state.macs.find((m) => m.alias === alias) ?? state.macs.find((m) => m.default) ?? state.macs[0];
   const userOf = useCallback((name: string) => ({ mac: name, user: state.macs.find((m) => m.alias === name)?.user }), [state.macs]);
@@ -57,6 +59,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
     if (show.id === followed.current) return;
     followed.current = show.id;
     setView(show.view);
+    setFrom(undefined);
     setToast('');
     dialogs.shut();
     if (show.mac) setAlias(show.mac);
@@ -85,7 +88,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
         <Setup
           state={state}
           initial={initial.setup}
-          onLeave={state.macs.length ? () => setView('mac') : undefined}
+          onLeave={from || state.macs.length ? () => setView(from ?? 'mac') : undefined}
           onDone={(next, name) => { setAlias(name); setTab('overview'); setView(next); }}
         />
       </div>
@@ -135,7 +138,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
             </button>
           );
         })}
-        <button type="button" className="btn add" onClick={() => { setView('setup'); setToast(''); }}>Add a Mac</button>
+        <button type="button" className="btn add" onClick={() => { setFrom(view === 'claude' ? 'claude' : 'mac'); setView('setup'); setToast(''); }}>Add a Mac</button>
         <button type="button" className="side-item side-claude" aria-current={view === 'claude'} onClick={() => { setView('claude'); setToast(''); }}>
           <span>Claude and MCP</span>
           <span>{linked(state)}</span>

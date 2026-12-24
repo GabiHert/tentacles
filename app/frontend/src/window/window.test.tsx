@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { State } from '../api';
 import { bedroom, extensions, job, jobs, office, outputs, state, studio } from '../scenes/data';
@@ -356,6 +356,32 @@ describe('where the window goes', () => {
     has('Add a Mac, step 1 of 4');
     await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(text()).not.toContain('step 1 of 4');
+  });
+
+  it('leaves step 1 of the setup by Cancel, back to where the person was', async () => {
+    win(base(idle()));
+    await click(/^Claude and MCP/);
+    await click('Add a Mac');
+    await click('Cancel');
+    lacks('step 1 of 4');
+    has('Apps on your Mac');
+  });
+
+  it('offers Cancel without a Mac only to someone who came from another view', async () => {
+    const w = win(state({ macs: [] }));
+    await click('Add a Mac');
+    await click('Cancel');
+    has('No Macs yet');
+    const fresh = win(state({ macs: [], show: { id: 1, view: 'setup' } }));
+    expect(within(fresh.container).queryByRole('button', { name: 'Cancel' })).toBeNull();
+    w.unmount();
+  });
+
+  it('says an update that did not finish', () => {
+    const s = base(idle());
+    mount((st) => <Window state={st} initial={{ tab: 'settings' }} />, { ...s, app: { ...s.app, update: { state: 'failed', latest: '0.5.1', error: 'other' } } });
+    has('The update did not finish. You still have 0.5.0.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 
   it('offers the first Mac when there is none', () => {

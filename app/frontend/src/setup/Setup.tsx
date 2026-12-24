@@ -14,7 +14,7 @@ export interface SetupInitial {
 interface Props {
   state: State;
   initial?: SetupInitial;
-  /** Back to the window, while nothing has started. */
+  /** Back to where the person was, while nothing has started. */
   onLeave?: () => void;
   onDone: (view: 'mac' | 'claude', alias: string) => void;
 }
@@ -153,12 +153,18 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
     onDone(view, name);
   };
 
-  useEffect(() => {
-    if (step !== 'address' || !onLeave) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+  // Cancel and Escape, while step 1 is all there is.
+  const leave = step === 'address' && onLeave
+    ? () => {
       if (connecting) reset();
       onLeave();
+    }
+    : undefined;
+
+  useEffect(() => {
+    if (!leave) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') leave();
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
@@ -210,6 +216,7 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
   const back = confirm ? { label: 'Back', go: reset }
     : at === 'changed' ? { label: 'Use another address', go: reset }
     : at === 'connecting' ? { label: 'Stop', go: reset }
+    : at === 'address' && leave ? { label: 'Cancel', go: leave }
     : at === 'installing' && stopped ? { label: 'Finish without it', go: () => setSkipped(true) }
     : undefined;
 
@@ -261,7 +268,7 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
         {confirm && (
           <>
             <div className="setup-box key">
-              <div>{setup!.known ? host : `${host} answered for the first time`}</div>
+              <div>{host} answered {setup!.known ? 'with the key you already trust' : 'for the first time'}</div>
               <div className="mono">{setup!.fingerprint}</div>
             </div>
             <Field

@@ -35,7 +35,7 @@ function appLine({ state, checkApp, installApp }: Props): Line {
       title, warn: true, label: 'Try again', go: update.latest ? installApp : checkApp,
       text: update.error === 'signature' ? `Version ${update.latest} did not pass the signature check. You still have ${version}.`
         : update.error === 'network' ? 'Your Mac is off the network.'
-        : 'Something went wrong.',
+        : `The update did not finish. You still have ${version}.`,
     };
   }
 }
