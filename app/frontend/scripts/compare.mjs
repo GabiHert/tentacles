@@ -50,7 +50,7 @@ setTimeout(async () => { await document.fonts.ready; setTimeout(() => (window.re
   console.log(`${table.length} boards, ${table.filter(([, p]) => p > 2).length} over 2 %`);
   if (browser.errors.length) console.log('errors:', [...new Set(browser.errors)]);
 } finally {
-  browser?.close();
+  await browser?.close();
   web?.server.close();
   rmSync(work, { recursive: true, force: true, maxRetries: 5 });
 }

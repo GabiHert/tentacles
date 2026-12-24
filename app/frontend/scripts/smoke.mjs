@@ -65,13 +65,15 @@ try {
   await press('Jobs');
   check(await value("(() => { const t = document.querySelector('.jobs-table'); return t.scrollWidth <= t.clientWidth + 1 })()"), 'window: a long command leaves the table as wide as its card');
   check(await value('document.documentElement.scrollWidth <= innerWidth'), 'window: long names do not scroll the page sideways');
+  const shares = await value("(() => { const t = document.querySelector('.jobs-table table'); return [...t.querySelectorAll('thead th')].map((h) => Math.round(100 * h.offsetWidth / t.offsetWidth)) })()");
+  check(shares[1] >= 14 && shares[2] >= 20 && shares[3] >= 11, `window: a long command leaves the other columns their room (${shares.join(' / ')} %)`);
 
   await load('index', many);
   await press('Jobs');
   const top = await value("Math.round(document.querySelector('.job-log').getBoundingClientRect().top)");
   check(top < 840, `window: with 200 jobs the output starts at ${top} px of 840`);
 } finally {
-  browser?.close();
+  await browser?.close();
   server.closeAllConnections();
   server.close();
   rmSync(work, { recursive: true, force: true, maxRetries: 5 });

@@ -60,7 +60,7 @@ main > header h1, .address, .job-head > div, .side-mac > :last-child { min-width
 .nothing p { color: var(--mute); }
 
 .jobs-table { max-height: 360px; overflow: auto; }
-.jobs-table table { table-layout: fixed; width: 100%; min-width: 620px; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.jobs-table table { width: 100%; min-width: 620px; border-collapse: separate; border-spacing: 0; font-size: 14px; }
 .jobs-table thead th { padding: 11px 18px; text-align: left; font-size: 13px; font-weight: 600; color: var(--mute); }
 .jobs-table thead th:nth-child(1) { width: 42%; }
 .jobs-table thead th:nth-child(2) { width: 18%; }

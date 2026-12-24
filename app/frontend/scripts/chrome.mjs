@@ -68,5 +68,12 @@ export async function chrome(dir) {
     throw new Error(`${url} never became ready: ${errors.join('; ')}`);
   };
   const shot = async () => Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
-  return { open, value, shot, errors, requests, close: () => { socket.close(); child.kill(); } };
+  // The profile is deleted next: wait until Chrome has stopped writing to it.
+  const close = () => new Promise((done) => {
+    socket.close();
+    if (child.exitCode !== null) return done();
+    child.once('exit', done);
+    child.kill();
+  });
+  return { open, value, shot, errors, requests, close };
 }
