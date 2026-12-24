@@ -277,7 +277,8 @@ var errLidOpen = fail("lidopen", "That Mac may have its lid open: ending mainten
 // resume ends maintenance, which on a Mac with its lid open kills its owner's
 // session. What was last heard may be old, so unless the person already said
 // yes, the daemon there looks at the lid as it ends it. Anything that keeps
-// that from being done may hide an open lid, except not reaching the Mac.
+// that from being done may hide an open lid, except not reaching the Mac, or
+// reaching one that may be another.
 func (s *Service) resume(in struct {
 	Mac       string
 	Confirmed bool
@@ -296,7 +297,7 @@ func (s *Service) resume(in struct {
 			return nil
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			return remote.ErrNoAnswer
-		case errors.Is(err, remote.ErrNoAnswer) && !errors.Is(err, remote.ErrKeyChanged):
+		case errors.Is(err, remote.ErrNoAnswer), errors.Is(err, remote.ErrKeyChanged):
 			return err
 		}
 		return errLidOpen

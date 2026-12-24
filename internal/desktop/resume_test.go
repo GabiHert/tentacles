@@ -48,6 +48,11 @@ func TestResumeAsksForTheLidFirst(t *testing.T) {
 	r.wantCode("connection", "resume", m{"mac": "office"})
 	r.set("office", func(x *fakemac.Mac) { x.Down = false })
 	stillThere("no answer")
+	// It may not even be that Mac: nothing to say yes to.
+	r.set("office", func(x *fakemac.Mac) { x.KeyChanged = true })
+	r.wantCode("keychanged", "resume", m{"mac": "office"})
+	r.set("office", func(x *fakemac.Mac) { x.KeyChanged = false })
+	stillThere("changed key")
 	// The person read the question and said yes.
 	r.set("office", func(x *fakemac.Mac) { x.Report.Status.LidClosed = false })
 	r.must("resume", m{"mac": "office", "confirmed": true}, nil)
