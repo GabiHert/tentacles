@@ -124,7 +124,19 @@ Then run `tentacles extend node`. The script runs on the borrowed Mac, as the jo
 - `NAME=value` arguments reach the script as environment variables.
 - A file with the name of a built-in extension replaces it.
 
-`check` alone is useful too, to validate anything a job depends on. `tentacles check` runs the checks of everything installed on that Mac.
+A third function, `running()`, is optional. Write it for software that has to be running, not only installed:
+
+```bash
+running() {
+	pgrep -q my-server
+}
+```
+
+It succeeds when the software is up. `tentacles report` runs it every few seconds, so it must be quick, must only look and must never start anything. All of them together get 2 seconds; one that does not answer is killed and not counted as stopped. When it fails on a Mac that takes jobs, the app shows the software as stopped, and `check` is what should start it.
+
+A Mac that got `orbstack` from an older version needs `tentacles extend orbstack` once more to get its `running()`.
+
+`check` alone is useful too, to validate anything a job depends on. `tentacles check` runs the checks of everything installed on that Mac, and `orbstack`'s starts OrbStack if it is not running.
 
 ## Modes
 
@@ -133,6 +145,8 @@ Then run `tentacles extend node`. The script runs on the borrowed Mac, as the jo
 | working | lid closed, on charger | jobs may run |
 | stopped | lid open or no charger | everything the job user runs is killed |
 | maintenance | `tentacles off`, for up to 1 hour | nothing is killed |
+
+A cut stops all of it, job software such as OrbStack included, and nothing starts it again by itself. When the Mac is back in `working`, container jobs fail until you run `tentacles check`, or check the extension in the app, which shows it as stopped.
 
 On the charger, sleep stays off even with the lid open. Otherwise the Mac would fall asleep as the lid closes. Without the charger, sleep goes back to normal in every mode.
 

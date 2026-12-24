@@ -9,6 +9,7 @@ All notable changes to Tentacles. The format is [Keep a Changelog](https://keepa
 - Tentacles.app, a menu bar app: see your borrowed Macs and their jobs, add a Mac, and install extensions without Terminal.
 - Connect Claude Desktop and Claude Code to your Macs from the app.
 - The app updates itself from GitHub releases.
+- The app says when job software, such as OrbStack, stopped on a Mac, and its check starts it. Run `tentacles extend orbstack` again on a Mac that already had it.
 
 ## [0.4.0] - 2026-12-24
 

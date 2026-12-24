@@ -54,7 +54,7 @@ Extensions, to add software to a Mac:
   extensions                     list the ones you can add
   extensions new <name>          start one of your own
   extend <name>... [KEY=value]   install extensions there
-  check                          check that the installed ones work
+  check                          check that the installed ones work, starting what is not running
 
 Jobs:
   run -- <command>               copy the current folder and run the command there

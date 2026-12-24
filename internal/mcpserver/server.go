@@ -89,7 +89,7 @@ func New(version string, load Loader) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "list_jobs", Annotations: readOnly,
-		Description: "List jobs and their state. killed or interrupted usually means that someone opened the lid or unplugged the Mac."},
+		Description: "List jobs and their state. killed or interrupted usually means that someone opened the lid or unplugged the Mac. That also stops job software such as OrbStack: if a job then fails with container errors, check_mac starts it again."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Mac) (*mcp.CallToolResult, any, error) {
 			return call(load, in, "", func(r remote.Client) error { return r.Jobs(ctx) })
 		})
@@ -115,8 +115,9 @@ func New(version string, load Loader) *mcp.Server {
 			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error { return r.Pull(ctx, in.Path) })
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "check_mac", Annotations: readOnly,
-		Description: "Check that the software added to a Mac works. Prints nothing if none was added. If something is missing, tell the user: only they can install it, with tentacles extend."},
+	// Not read-only: a check may start what it checks, and pull a test image.
+	mcp.AddTool(s, &mcp.Tool{Name: "check_mac", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &yes},
+		Description: "Check that the software added to a Mac works. It also starts job software that is not running, such as OrbStack after a cut stopped it. Prints nothing if none was added. If something is missing, tell the user: only they can install it, with tentacles extend."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Mac) (*mcp.CallToolResult, any, error) {
 			return call(load, in, "", func(r remote.Client) error { return r.Check(ctx) })
 		})

@@ -22,6 +22,7 @@ Good to know:
 - Each Mac runs one job at a time. It may have little memory and disk.
 - The state in `tentacles jobs` is `running`, `succeeded`, `cancelled`, `failed (exit code N)`, `killed` or `interrupted`. `cancelled` means someone ran `tentacles cancel`. The last two usually mean that someone opened the lid or unplugged the Mac. The job does not restart on its own.
 - The other Mac may lack a tool the job needs, such as Node or Docker. `tentacles check` shows what was added to it and whether it works; see Extensions below.
+- A cut (lid opened or charger unplugged) also stops job software such as OrbStack, and nothing starts it again by itself. If a job then fails with container errors, such as `Cannot connect to the Docker daemon`, run `tentacles check`: it starts what is not running. Do it only while the Mac is in `working` or `maintenance`.
 - `no answer` means the Mac is asleep, off the network, waiting for a password after a restart, or does not have tentacles installed. Tell the user instead of retrying.
 
 ## Extensions

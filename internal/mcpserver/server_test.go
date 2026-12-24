@@ -91,3 +91,25 @@ func TestFailureKeepsOutput(t *testing.T) {
 		t.Fatal(s, bad)
 	}
 }
+
+// A check starts job software, so it does not pass as read-only.
+func TestCheckMacSaysItStartsThings(t *testing.T) {
+	r, err := connect(t, "").ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]*mcp.Tool{}
+	for _, tool := range r.Tools {
+		tools[tool.Name] = tool
+	}
+	c := tools["check_mac"]
+	if a := c.Annotations; a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || !a.IdempotentHint {
+		t.Errorf("annotations: %+v", a)
+	}
+	if !strings.Contains(c.Description, "starts") || !strings.Contains(c.Description, "cut") {
+		t.Error(c.Description)
+	}
+	if d := tools["list_jobs"].Description; !strings.Contains(d, "container") || !strings.Contains(d, "check_mac") {
+		t.Error(d)
+	}
+}
