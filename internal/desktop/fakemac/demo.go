@@ -195,8 +195,7 @@ func Seed(w *World, home string) error {
 
 	office := mac()
 	office.Report.Extensions = []string{"orbstack"}
-	// Two run and one waits for them; they were started a moment ago and take
-	// long enough to be looked at.
+	// Two run and one waits for them.
 	office.Report.Jobs = []report.Job{
 		{Name: "api-3", Project: "api", Command: []string{"sh", "-c", "go test -race ./..."}, State: "waiting",
 			Why: "needs 4.0 GB of memory, 2.1 GB are free", Queued: now.Add(-time.Minute)},
@@ -209,7 +208,8 @@ func Seed(w *World, home string) error {
 		{Name: "api-1", Project: "api", Command: []string{"go", "test", "./..."}, State: "failed", ExitCode: 1,
 			Started: now.Add(-2 * time.Hour), Ended: now.Add(-110 * time.Minute)},
 	}
-	office.Live = map[string]time.Duration{"api-3": 5 * time.Minute, "my-project-4": 15 * time.Minute, "api-2": 20 * time.Minute}
+	// The first ends after a minute, so whoever looks sees the queue move.
+	office.Live = map[string]time.Duration{"my-project-4": 4 * time.Minute, "api-3": jobTime, "api-2": 10 * time.Minute}
 	office.Output = map[string]string{
 		"my-project-2": "$ npm test\nok  adds two numbers\n6 tests passed\n",
 		"api-1":        "$ go test ./...\n--- FAIL: TestServer\nFAIL\n",
