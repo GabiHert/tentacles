@@ -277,3 +277,32 @@ func TestStateWaitsForANewerRevision(t *testing.T) {
 		t.Errorf("no change: %s", body)
 	}
 }
+
+// Who waits for a Mac is released when it leaves the list, also while the poll
+// waits its turn.
+func TestARefreshOfARemovedMacReturns(t *testing.T) {
+	r := newRig(t)
+	r.add("office", pretend())
+	s := r.start()
+	r.mode("office", "working")
+	mac, err := s.machine("office")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := mac.hold(context.Background()) // a command is talking to it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	done := make(chan *Error)
+	go func() { done <- r.call("refresh", m{}, nil) }()
+	time.Sleep(200 * time.Millisecond)
+	r.list(func(l *macs.List) error { return l.Remove("office") })
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("refresh still waits")
+		s.Close()
+		<-done
+	}
+}

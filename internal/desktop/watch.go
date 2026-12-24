@@ -188,7 +188,11 @@ func (s *Service) client(m *machine) remote.Client {
 func (s *Service) poll(m *machine) {
 	for {
 		release, err := m.hold(m.ctx)
-		if err != nil {
+		if err != nil { // removed, or closing
+			s.mu.Lock()
+			closeAll(m.waiters)
+			m.waiters, m.polling = nil, false
+			s.mu.Unlock()
 			return
 		}
 		s.mu.Lock()
