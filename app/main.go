@@ -103,7 +103,7 @@ func run() error {
 		StartHidden:      true,
 		BackgroundColour: options.NewRGB(0x0E, 0x15, 0x33),
 		Menu:             a.menu(),
-		Mac:              &mac.Options{
+		Mac: &mac.Options{
 			Appearance: mac.NSAppearanceNameDarkAqua,
 			// WebKit's Tab key skips buttons unless told otherwise.
 			Preferences: &mac.Preferences{TabFocusesLinks: mac.Enabled},
