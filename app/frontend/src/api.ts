@@ -82,6 +82,9 @@ export interface Job {
   why?: string; // why it waits or is paused: a sentence without its full stop, shown as is
   queued?: string;
   ownFolder?: boolean; // its results are in a copy of its own
+  image?: string; // a container job's image; absent for a plain job
+  keep?: boolean; // its container stays until the jobs are cleared
+  memoryGB?: number; // what was asked for; absent when the Mac guessed
 }
 
 export interface Extension {
@@ -128,7 +131,7 @@ export interface Actions {
   resume: { in: { mac: string; confirmed?: boolean }; out: {} }; // ends maintenance
   output: { in: { mac: string; job: string }; out: { text: string } }; // the last 200 lines
   // A job that does not fit waits its turn: state and why say so.
-  startJob: { in: { mac: string; folder: string; command: string; memoryGB?: number }; out: { job: string; state: JobState; why?: string } };
+  startJob: { in: { mac: string; folder: string; command: string; memoryGB?: number; image?: string; keep?: boolean }; out: { job: string; state: JobState; why?: string } };
   cancelJob: { in: { mac: string; job: string }; out: {} };
   pull: { in: { mac: string; job: string; folder: string; path: string }; out: { folder: string } };
   cleanJobs: { in: { mac: string; projects: boolean }; out: {} };
