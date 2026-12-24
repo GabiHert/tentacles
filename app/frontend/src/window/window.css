@@ -69,7 +69,7 @@ main > header .pill { padding: 3px 11px; font-size: 13px; }
 .jobs-table td.c-amber, .jobs-table td.c-ink, .jobs-table td.c-coral, .jobs-table td:nth-child(3) { font-weight: 600; }
 .jobs-table tbody tr:hover > * { background: var(--row-over); }
 .jobs-table tbody tr.on > * { background: var(--raise); }
-.jobs-table tbody button { min-height: 34px; width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font-size: 13px; text-align: left; cursor: pointer; }
+.jobs-table tbody button { min-height: 34px; width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font-size: 13px; line-height: normal; text-align: left; cursor: pointer; }
 .clean { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--mute); font-size: 13px; }
 .clean span { flex: 1 1 260px; }
 

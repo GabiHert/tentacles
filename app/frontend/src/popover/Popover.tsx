@@ -18,7 +18,9 @@ const clamp = (h: number) => Math.min(640, Math.max(420, Math.ceil(h)));
 export function Popover({ state, initial = {} }: { state: State; initial?: PopoverInitial }) {
   const call = useCall();
   const first = state.macs.find((m) => m.default) ?? state.macs[0];
-  const [open, setOpen] = useState(initial.open ?? first?.alias ?? '');
+  // Until the person picks one, the default Mac is open.
+  const [chosen, setOpen] = useState(initial.open);
+  const open = chosen ?? first?.alias;
   const [confirm, setConfirm] = useState(initial.confirm ?? '');
   const [error, setError] = useState('');
   const [dismissed, setDismissed] = useState(false);

@@ -116,6 +116,24 @@ describe('jobs', () => {
   });
 });
 
+describe('a hidden window', () => {
+  it('reads no output until it is on screen again', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      const w = win(base());
+      await act(() => vi.advanceTimersByTimeAsync(4100));
+      expect(w.sent('output')).toHaveLength(0);
+      hidden.mockReturnValue(false);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(w.sent('output')).toHaveLength(1);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('macs', () => {
   it('runs each extension action with its password', async () => {
     const w = win(base(idle()), { installExtension: never });

@@ -19,6 +19,8 @@ export function useOutput(mac: string, job: Job | undefined): string {
       const again = () => {
         if (!over && (state === 'running' || state === 'cancelling')) timer = setTimeout(next, 2000);
       };
+      // A closed window is not on screen: wait until it is again.
+      if (document.hidden) return void (timer = setTimeout(next, 2000));
       call('output', { mac, job: name }).then((r) => {
         if (over) return;
         setRead({ key, text: stripAnsi(r.text ?? '') });

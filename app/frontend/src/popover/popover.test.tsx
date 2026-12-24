@@ -107,6 +107,12 @@ describe('popover', () => {
     }
   });
 
+  it('opens the default Mac when the first one arrives', async () => {
+    const p = popover(base({ macs: [] }));
+    await p.update(base());
+    has('Opening the lid stops everything at once.');
+  });
+
   it('offers to add the first Mac', async () => {
     const p = popover(base({ macs: [] }));
     has('No Macs yet');

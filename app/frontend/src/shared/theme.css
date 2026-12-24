@@ -36,6 +36,8 @@ body { margin: 0; color: var(--ink); font: 400 14px/1.45 var(--ui); }
 h1, h2, h3, p { margin: 0; }
 a { color: inherit; }
 button, input { font: inherit; }
+/* An unticked box is white in the design, on the dark page too. */
+input[type="checkbox"] { color-scheme: light; }
 .octo { flex-shrink: 0; }
 .octo-arms { fill: none; stroke: var(--coral); stroke-width: 34; stroke-linecap: round; }
 .octo-head { fill: var(--coral); }
