@@ -180,7 +180,7 @@ func remoteShell() string {
 }
 
 // uploadArgs mirrors dir to dest without secrets, git data or ignored files.
-func uploadArgs(dir, dest string) ([]string, error) {
+func uploadArgs(ctx context.Context, dir, dest string) ([]string, error) {
 	args := []string{"-az", "--delete", "-e", remoteShell(),
 		"--exclude=.git", "--exclude=.env*", "--exclude=node_modules"}
 	b, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
@@ -189,8 +189,13 @@ func uploadArgs(dir, dest string) ([]string, error) {
 	}
 	args = append(args, ignoreRules(string(b))...)
 	// Git also knows the .gitignore files in subfolders and the global one.
-	git := exec.Command("git", "-C", dir, "ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory")
-	if out, err := git.Output(); err == nil {
+	git := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory")
+	git.WaitDelay = waitDelay
+	out, err := git.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err() // without its answer, ignored files would be copied
+	}
+	if err == nil {
 		for _, f := range strings.Split(string(out), "\x00") {
 			if f != "" {
 				args = append(args, "--filter=- /"+f)

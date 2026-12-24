@@ -134,7 +134,7 @@ func (r Client) startJob(ctx context.Context, cmd []string) (name, stderr string
 	if err != nil {
 		return "", warnings.String(), err
 	}
-	args, err := uploadArgs(dir, string(r.Host)+":"+home+"/projects/"+project+"/")
+	args, err := uploadArgs(ctx, dir, string(r.Host)+":"+home+"/projects/"+project+"/")
 	if err != nil {
 		return "", "", err
 	}
