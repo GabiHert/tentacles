@@ -179,19 +179,6 @@ func (s *Service) short(m *machine, f func(context.Context) error) error {
 	return f(ctx)
 }
 
-// told runs a command of remote's that hands what ssh says to Err instead of
-// reading it, and reads it: a changed key must not pass for silence.
-func told(c remote.Client, f func(remote.Client) error) error {
-	said := &logTail{}
-	c.Err = said
-	err := f(c)
-	if errors.Is(err, remote.ErrNoAnswer) && (strings.Contains(said.String(), "REMOTE HOST IDENTIFICATION HAS CHANGED") ||
-		strings.Contains(said.String(), "Host key verification failed")) {
-		return fail("keychanged", remote.ErrKeyChanged.Error())
-	}
-	return err
-}
-
 // changed marks what was asked before as out of date. mu is held.
 func (s *Service) changedMac(m *machine) {
 	m.gen++
@@ -261,9 +248,7 @@ func (s *Service) control(alias, cmd string) error {
 	if err != nil {
 		return err
 	}
-	err = s.short(m, func(ctx context.Context) error {
-		return told(s.client(m), func(c remote.Client) error { return c.Control(ctx, cmd) })
-	})
+	err = s.short(m, func(ctx context.Context) error { return s.client(m).Control(ctx, cmd) })
 	s.after(m)
 	return err
 }
@@ -766,9 +751,7 @@ func (s *Service) signIn(in struct{ Mac, Token string }) error {
 	if token == "" || strings.ContainsFunc(token, unicode.IsSpace) {
 		return fail("badtoken", "Paste the whole token.")
 	}
-	err = s.short(m, func(ctx context.Context) error {
-		return told(s.client(m), func(c remote.Client) error { return c.ClaudeLogin(ctx, token) })
-	})
+	err = s.short(m, func(ctx context.Context) error { return s.client(m).ClaudeLogin(ctx, token) })
 	s.after(m)
 	return err
 }

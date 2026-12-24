@@ -103,9 +103,21 @@ func (r Client) read(ctx context.Context, script string) (string, error) {
 	return strings.TrimSpace(string(out)), explain(err)
 }
 
+// relay runs c, prints what it wrote to stderr and reads it too, to tell
+// failures apart.
+func (r Client) relay(c *exec.Cmd) error {
+	errOut := &tail{max: 64 << 10}
+	c.Stderr = errOut
+	err := c.Run()
+	r.print(errOut.String())
+	return classify(err, errOut.String())
+}
+
 // Control runs on, off or status there.
 func (r Client) Control(ctx context.Context, cmd string) error {
-	return r.show(ctx, tentaclesBin+" "+cmd)
+	c := r.ssh(ctx, tentaclesBin+" "+cmd)
+	c.Stdout = r.Out
+	return r.relay(c)
 }
 
 // Mode is a short description of whether that Mac can take jobs now.
@@ -247,8 +259,8 @@ func (r Client) write(ctx context.Context, dir, path, content string) error {
 	args := append(options(), string(r.Host),
 		"umask 077; mkdir -p "+dir+" && cat > "+path)
 	c := exec.CommandContext(ctx, "ssh", args...)
-	c.Stdin, c.Stdout, c.Stderr = strings.NewReader(content), r.Out, r.Err
-	return explain(c.Run())
+	c.Stdin, c.Stdout, c.WaitDelay = strings.NewReader(content), r.Out, waitDelay
+	return r.relay(c)
 }
 
 // Claude runs Claude Code there without a screen and prints its JSON.
