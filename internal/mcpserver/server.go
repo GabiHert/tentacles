@@ -1,7 +1,7 @@
 // Package mcpserver offers the job commands as MCP tools over stdio.
 //
 // Commands that change who is protected (on, off) or what is installed
-// (deploy, add, clean) are left out on purpose: only a person runs those.
+// (setup, extend, deploy, clean) are left out on purpose: only a person runs those.
 package mcpserver
 
 import (
@@ -31,8 +31,7 @@ type Mac struct {
 type runInput struct {
 	Mac
 	ProjectDir string   `json:"project_dir" jsonschema:"absolute path of the local project folder to copy"`
-	Image      string   `json:"image" jsonschema:"container image, such as node:22"`
-	Command    []string `json:"command" jsonschema:"command and arguments, run in /app without a shell; for shell syntax use [\"sh\",\"-c\",\"...\"]"`
+	Command    []string `json:"command" jsonschema:"command and arguments, run in the project folder without a shell; for shell syntax use [\"sh\",\"-c\",\"...\"]"`
 }
 
 type logsInput struct {
@@ -80,17 +79,17 @@ func New(version string, load Loader) *mcp.Server {
 			return nil, listOutput{l.Status(ctx)}, nil
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "run_job", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &yes},
-		Description: "Copy a local project folder to a Mac and start a command there in a container. Returns the job name at once; follow it with list_jobs and job_logs. Git data, .env files, node_modules and ignored files are not copied. One job at a time per Mac."},
+	mcp.AddTool(s, &mcp.Tool{Name: "run_job", Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &yes},
+		Description: "Copy a local project folder to a Mac and start a command there, directly on macOS and not in a container. Returns the job name at once; follow it with list_jobs and job_logs. Git data, .env files, node_modules and ignored files are not copied. One job at a time per Mac. Only change files inside the project folder unless the user asks otherwise."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, any, error) {
-			if in.Image == "" || strings.HasPrefix(in.Image, "-") || len(in.Command) == 0 {
-				return nil, nil, errors.New("image and command are required")
+			if len(in.Command) == 0 {
+				return nil, nil, errors.New("command is required")
 			}
-			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error { return r.Run(ctx, in.Image, in.Command) })
+			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error { return r.Run(ctx, in.Command) })
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "list_jobs", Annotations: readOnly,
-		Description: "List running and finished jobs. Exited (0) is success; another code is a failure or a kill."},
+		Description: "List jobs and their state. killed or interrupted usually means that someone opened the lid or unplugged the Mac."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Mac) (*mcp.CallToolResult, any, error) {
 			return call(load, in, "", func(r remote.Client) error { return r.Jobs(ctx) })
 		})
@@ -114,6 +113,12 @@ func New(version string, load Loader) *mcp.Server {
 		Description: "Bring a file or folder a job produced back into the local project folder, overwriting files of the same name."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pullInput) (*mcp.CallToolResult, any, error) {
 			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error { return r.Pull(ctx, in.Path) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "check_mac", Annotations: readOnly,
+		Description: "Check that the software added to a Mac works. Prints nothing if none was added. If something is missing, tell the user: only they can install it, with tentacles extend."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in Mac) (*mcp.CallToolResult, any, error) {
+			return call(load, in, "", func(r remote.Client) error { return r.Check(ctx) })
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ask_claude", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &yes},

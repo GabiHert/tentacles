@@ -23,9 +23,12 @@ import (
 
 	"tentacles/internal/ctl"
 	"tentacles/internal/daemon"
+	"tentacles/internal/extensions"
 	"tentacles/internal/install"
+	"tentacles/internal/jobs"
 	"tentacles/internal/macs"
 	"tentacles/internal/mcpserver"
+	"tentacles/internal/policy"
 	"tentacles/internal/prepare"
 	"tentacles/internal/remote"
 )
@@ -35,25 +38,30 @@ const usage = `usage: tentacles [-m alias] <command>
 Without -m, the command goes to the default Mac.
 
 Borrowed Macs:
-  setup <alias> <user@mac>       prepare a new Mac from start to finish and add it
-        [--disk 20] [--memory 4] limits in GB, given before the alias
+  setup <alias> <user@mac>       connect to a new Mac, protect its owner and add it
   add <alias> <user@mac>         only add a Mac that is already prepared
   macs                           list the Macs and the mode of each
   use <alias>                    choose the default Mac
   remove <alias>                 take a Mac off the list
   deploy                         install this version there (asks for the password)
 
+Extensions, to add software to a Mac:
+  extensions                     list the ones you can add
+  extensions new <name>          start one of your own
+  extend <name>... [KEY=value]   install extensions there
+  check                          check that the installed ones work
+
 Jobs:
-  run --image <img> -- <command> copy the current folder and run the command there
+  run -- <command>               copy the current folder and run the command there
   jobs                           list the jobs
   logs [-f] [job]                show the output (the latest job's if not named)
   cancel <job>                   kill a job
   pull <path>                    bring a result back into the project
-  clean                          delete finished jobs and unused images
+  clean [--projects]             delete finished jobs and, if asked, project copies
 
 Claude:
   claude <arguments>             run Claude Code there and print JSON
-  claude-login                   install and authorize Claude Code there
+  claude-login                   authorize Claude Code there
   mcp                            MCP server, for Claude Desktop and other apps
 
 Watch:
@@ -65,7 +73,7 @@ Watch:
 
 On the borrowed Mac, with sudo:
   install --user <job user>
-  prepare --user <job user> [--disk 20]
+  prepare --user <job user>
   uninstall
 `
 
@@ -101,7 +109,7 @@ func run(args []string) error {
 			return errors.New("too many arguments")
 		}
 		return control(alias, cmd)
-	case "run", "jobs", "logs", "cancel", "pull", "clean", "claude", "claude-login", "deploy":
+	case "run", "jobs", "logs", "cancel", "pull", "clean", "claude", "claude-login", "deploy", "extend", "check":
 		r, err := findMac(alias)
 		if err != nil {
 			return err
@@ -114,6 +122,10 @@ func run(args []string) error {
 	switch cmd {
 	case "setup":
 		return setup(rest)
+	case "extensions":
+		return listExtensions(rest)
+	case "job": // run by the other Mac, over SSH
+		return runJob(rest)
 	case "add", "macs", "use", "remove":
 		return manage(cmd, rest)
 	case "version":
@@ -139,11 +151,10 @@ func run(args []string) error {
 	case "prepare":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		name := fs.String("user", "", "job user")
-		disk := fs.Int("disk", 20, "disk limit for jobs, in GB")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		return prepare.Run(*name, *disk)
+		return prepare.Run(*name)
 	case "uninstall":
 		if err := install.Uninstall(); err != nil {
 			return err
@@ -202,16 +213,10 @@ func loadMacs() (*macs.List, error) {
 
 // setup prepares a new Mac and only then adds it to the list.
 func setup(args []string) error {
-	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
-	disk := fs.Int("disk", 20, "disk limit for jobs, in GB")
-	memory := fs.Int("memory", 4, "memory limit for containers, in GB")
-	if err := fs.Parse(args); err != nil {
-		return err
+	if len(args) != 2 {
+		return errors.New("usage: tentacles setup <alias> <user@mac.local>")
 	}
-	if fs.NArg() != 2 {
-		return errors.New("usage: tentacles setup [--disk 20] [--memory 4] <alias> <user@mac.local>")
-	}
-	alias, host := fs.Arg(0), fs.Arg(1)
+	alias, host := args[0], args[1]
 	l, err := loadMacs()
 	if err != nil {
 		return err
@@ -220,13 +225,140 @@ func setup(args []string) error {
 		return err
 	}
 	r := remote.Client{Host: remote.Host(host), Out: os.Stdout, Err: os.Stderr}
-	if err := r.Setup(context.Background(), *disk, *memory); err != nil {
+	if err := r.Setup(context.Background()); err != nil {
 		return err
 	}
-	if err := manage("add", fs.Args()); err != nil {
+	if err := manage("add", args); err != nil {
 		return err
 	}
-	fmt.Printf("\nDone. Close the other Mac's lid, on the charger, and run: tentacles -m %s on\n", alias)
+	fmt.Printf("\nDone. Close the other Mac's lid, on the charger, and run: tentacles -m %s on\n"+
+		"To add software to it first, see: tentacles extensions\n", alias)
+	return nil
+}
+
+func listExtensions(args []string) error {
+	dir, err := extensions.Dir()
+	if err != nil {
+		return err
+	}
+	if len(args) == 2 && args[0] == "new" {
+		p, err := extensions.Create(dir, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("created: %s\nedit it, then run: tentacles extend %s\n", p, args[1])
+		return nil
+	}
+	if len(args) != 0 {
+		return errors.New("usage: tentacles extensions [new <name>]")
+	}
+	all, err := extensions.List(dir)
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	for _, e := range all {
+		name := e.Name
+		if e.Own {
+			name += " (yours)"
+		}
+		fmt.Fprintf(w, "%s\t%s\n", name, e.Description)
+	}
+	return w.Flush()
+}
+
+func extend(ctx context.Context, r remote.Client, args []string) error {
+	dir, err := extensions.Dir()
+	if err != nil {
+		return err
+	}
+	chosen, settings, err := extensions.Choose(dir, args)
+	if err != nil {
+		return err
+	}
+	if len(chosen) == 0 {
+		return errors.New("usage: tentacles extend <name>... [KEY=value]")
+	}
+	for _, e := range chosen {
+		fmt.Printf("%s:\n", e.Name)
+		if err := r.Extend(ctx, e.Name, e.Script, settings); err != nil {
+			return fmt.Errorf("%s: %w", e.Name, err)
+		}
+	}
+	return nil
+}
+
+// runJob is the side of the job commands that runs on the borrowed Mac.
+func runJob(args []string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	s := jobs.Store{Dir: filepath.Join(home, ".tentacles"), Supervise: []string{self, "job", "supervise"}}
+	if len(args) == 0 {
+		return errors.New("missing job command")
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "list":
+		return s.Print(os.Stdout)
+	case "allowed":
+		return allowed()
+	case "logs":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		tail := fs.Int("tail", 0, "last lines")
+		follow := fs.Bool("follow", false, "follow until the end")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		return s.Logs(os.Stdout, fs.Arg(0), *tail, *follow)
+	case "clean":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		projects := fs.Bool("projects", false, "also delete project copies")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		return s.Clean(*projects)
+	}
+	if len(rest) == 0 {
+		return errors.New("missing name")
+	}
+	switch cmd {
+	case "ready":
+		if err := allowed(); err != nil {
+			return err
+		}
+		return s.Ready(rest[0])
+	case "start":
+		if err := allowed(); err != nil {
+			return err
+		}
+		name, err := s.Start(rest[0], rest[1:])
+		if err == nil {
+			fmt.Println(name)
+		}
+		return err
+	case "supervise":
+		return s.Run(rest[0])
+	case "cancel":
+		return s.Cancel(rest[0], 10*time.Second)
+	}
+	return fmt.Errorf("unknown job command: %s", cmd)
+}
+
+// allowed refuses work while the owner may be using the Mac.
+func allowed() error {
+	s, err := ctl.Call(ctl.Socket, "status")
+	if err != nil {
+		return err
+	}
+	if s.Mode != policy.Working && s.Mode != policy.Maintenance {
+		return errors.New("the Mac is stopped: close its lid and connect the charger")
+	}
 	return nil
 }
 
@@ -303,15 +435,22 @@ func installSkill() (string, error) {
 func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) error {
 	switch cmd {
 	case "run":
+		if len(args) > 0 && args[0] == "--" {
+			args = args[1:]
+		}
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return errors.New("usage: tentacles run -- npm test")
+		}
+		return r.Run(ctx, args)
+	case "extend":
+		return extend(ctx, r, args)
+	case "clean":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-		image := fs.String("image", "", "container image, such as node:22")
+		projects := fs.Bool("projects", false, "also delete project copies")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		if *image == "" || strings.HasPrefix(*image, "-") || fs.NArg() == 0 {
-			return errors.New("usage: tentacles run --image node:22 -- npm test")
-		}
-		return r.Run(ctx, *image, fs.Args())
+		return r.Clean(ctx, *projects)
 	case "logs":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		follow := fs.Bool("f", false, "follow until the end")
@@ -342,8 +481,8 @@ func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) 
 	switch cmd {
 	case "jobs":
 		return r.Jobs(ctx)
-	case "clean":
-		return r.Clean(ctx)
+	case "check":
+		return r.Check(ctx)
 	case "claude-login":
 		fmt.Print("Run \"claude setup-token\" on this Mac, in another window, and paste the token here (it stays hidden): ")
 		token, err := term.ReadPassword(int(os.Stdin.Fd()))

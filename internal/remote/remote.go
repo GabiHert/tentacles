@@ -11,16 +11,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 )
 
 // SSH sessions do not load the shell profile, so paths are absolute.
 const (
 	tentaclesBin = "/usr/local/bin/tentacles"
-	dockerBin    = "/Applications/OrbStack.app/Contents/MacOS/xbin/docker"
-	orbBin       = "/Applications/OrbStack.app/Contents/MacOS/bin/orb"
-	projects     = "/Volumes/Jobs/projects"
-	jobFilter    = "--filter label=tentacles.job"
+	// home is relative to the job user's home folder.
+	home = ".tentacles"
 )
 
 // Host is a borrowed Mac, as user@address.
@@ -97,7 +94,7 @@ func (r Client) Mode(ctx context.Context) string {
 
 var unsafeName = regexp.MustCompile(`[^a-z0-9_.-]+`)
 
-// ProjectName turns a folder name into one valid as a container name.
+// ProjectName turns a folder name into one that is safe in paths and job names.
 func ProjectName(dir string) (string, error) {
 	name := strings.Trim(unsafeName.ReplaceAllString(strings.ToLower(filepath.Base(dir)), "-"), "-._")
 	if name == "" {
@@ -147,12 +144,6 @@ func uploadArgs(dir, dest string) ([]string, error) {
 	return append(args, dir+"/", dest), nil
 }
 
-func startScript(project, job, image string, cmd []string) string {
-	dir := projects + "/" + project
-	return fmt.Sprintf("%s run -d --name %s --label tentacles.job=%s -v %s:/app -w /app %s %s",
-		dockerBin, job, project, dir, Quote(image), quoteAll(cmd))
-}
-
 // projectDir refuses folders that hold much more than one project.
 func (r Client) projectDir() (string, error) {
 	dir := filepath.Clean(r.Dir)
@@ -169,8 +160,13 @@ func (r Client) projectDir() (string, error) {
 	return dir, nil
 }
 
-// Run copies the project folder and starts cmd there in a container.
-func (r Client) Run(ctx context.Context, image string, cmd []string) error {
+// job runs one of the commands that manage jobs on that Mac.
+func job(cmd string, args ...string) string {
+	return strings.TrimSpace(tentaclesBin + " job " + cmd + " " + quoteAll(args))
+}
+
+// Run copies the project folder and starts cmd there.
+func (r Client) Run(ctx context.Context, cmd []string) error {
 	dir, err := r.projectDir()
 	if err != nil {
 		return err
@@ -179,23 +175,10 @@ func (r Client) Run(ctx context.Context, image string, cmd []string) error {
 	if err != nil {
 		return err
 	}
-	status, err := r.read(ctx, tentaclesBin+" status")
-	if err != nil {
+	if _, err := r.read(ctx, job("ready", project)); err != nil {
 		return err
 	}
-	if strings.Contains(status, "mode: stopped") {
-		return errors.New("the Mac is stopped: close its lid and connect the charger")
-	}
-	running, err := r.read(ctx, fmt.Sprintf("mount | grep -q ' on /Volumes/Jobs ' || { echo 'the Jobs volume is not mounted' >&2; exit 1; }; "+
-		"mkdir -p %s/%s && %s start >/dev/null 2>&1; %s ps %s --format '{{.Names}}'",
-		projects, project, orbBin, dockerBin, jobFilter))
-	if err != nil {
-		return err
-	}
-	if running != "" {
-		return fmt.Errorf("a job is already running: %s", running)
-	}
-	args, err := uploadArgs(dir, string(r.Host)+":"+projects+"/"+project+"/")
+	args, err := uploadArgs(dir, string(r.Host)+":"+home+"/projects/"+project+"/")
 	if err != nil {
 		return err
 	}
@@ -204,52 +187,29 @@ func (r Client) Run(ctx context.Context, image string, cmd []string) error {
 	if err := up.Run(); err != nil {
 		return fmt.Errorf("copying the project failed: %w", err)
 	}
-	job := project + "-" + time.Now().Format("0102-150405")
-	if _, err := r.read(ctx, startScript(project, job, image, cmd)); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(r.Out, job)
-	return err
+	return r.show(ctx, job("start", append([]string{project}, cmd...)...))
 }
 
 // Jobs lists running and finished jobs.
-func (r Client) Jobs(ctx context.Context) error {
-	return r.show(ctx, fmt.Sprintf("%s ps -a %s --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}\t{{.Command}}'", dockerBin, jobFilter))
+func (r Client) Jobs(ctx context.Context) error { return r.show(ctx, job("list")) }
+
+// Logs prints a job's output, or the latest job's when name is empty.
+func (r Client) Logs(ctx context.Context, name string, tail int, follow bool) error {
+	args := []string{fmt.Sprintf("--tail=%d", tail), fmt.Sprintf("--follow=%t", follow)}
+	if name != "" {
+		args = append(args, "--", name)
+	}
+	return r.show(ctx, job("logs", args...))
 }
 
-var validJob = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
-
-// Logs prints a job's output, or the latest job's when job is empty.
-func (r Client) Logs(ctx context.Context, job string, tail int, follow bool) error {
-	if job == "" {
-		var err error
-		job, err = r.read(ctx, fmt.Sprintf("%s ps -a -n 1 %s --format '{{.Names}}'", dockerBin, jobFilter))
-		if err != nil {
-			return err
-		}
-		if job == "" {
-			return errors.New("no jobs yet")
-		}
-	}
-	if !validJob.MatchString(job) {
-		return errors.New("invalid job name")
-	}
-	f := ""
-	if follow {
-		f = "-f "
-	}
-	if tail > 0 {
-		f += fmt.Sprintf("--tail %d ", tail)
-	}
-	return r.show(ctx, dockerBin+" logs "+f+job)
+// Cancel stops a job and keeps its output.
+func (r Client) Cancel(ctx context.Context, name string) error {
+	return r.show(ctx, job("cancel", name))
 }
 
-// Cancel kills a job and keeps its output.
-func (r Client) Cancel(ctx context.Context, job string) error {
-	if !validJob.MatchString(job) {
-		return errors.New("invalid job name")
-	}
-	return r.show(ctx, dockerBin+" kill "+job)
+// Clean deletes finished jobs and, if asked, the project copies.
+func (r Client) Clean(ctx context.Context, projects bool) error {
+	return r.show(ctx, job("clean", fmt.Sprintf("--projects=%t", projects)))
 }
 
 // Pull brings a file or folder a job produced back to the same place here.
@@ -273,42 +233,40 @@ func (r Client) Pull(ctx context.Context, path string) error {
 		return err
 	}
 	c := exec.CommandContext(ctx, "rsync", "-az", "-e", "ssh "+strings.Join(sshOptions, " "),
-		string(r.Host)+":"+projects+"/"+project+"/"+path, filepath.Join(dir, filepath.Dir(path))+"/")
+		string(r.Host)+":"+home+"/projects/"+project+"/"+path, filepath.Join(dir, filepath.Dir(path))+"/")
 	c.Stdout, c.Stderr = r.Out, r.Err
 	return c.Run()
 }
 
-// Clean frees disk: finished jobs with their output, and unused images.
-func (r Client) Clean(ctx context.Context) error {
-	return r.show(ctx, fmt.Sprintf("%s container prune -f %s && %s image prune -af", dockerBin, jobFilter, dockerBin))
-}
-
 const (
 	tokenFile = `"$HOME/.config/tentacles/claude-token"`
-	// The official installer and Homebrew use different places.
-	findClaude = `c="$HOME/.local/bin/claude"; [ -x "$c" ] || c=/opt/homebrew/bin/claude; `
+	// SSH commands get a bare PATH; these are where installers put things.
+	setPath = `PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; `
 )
 
 func claudeScript(args []string) string {
 	// The login keychain is locked over SSH, so the token comes from a file.
-	return findClaude +
-		`[ -x "$c" ] && [ -r ` + tokenFile + ` ] || { echo "not set up yet: tentacles claude-login" >&2; exit 1; }; ` +
-		`cd && CLAUDE_CODE_OAUTH_TOKEN="$(cat ` + tokenFile + `)" "$c" -p --output-format json ` + quoteAll(args)
+	return setPath +
+		`command -v claude >/dev/null && [ -r ` + tokenFile + ` ] || { echo "not set up yet: tentacles extend claude-code, then tentacles claude-login" >&2; exit 1; }; ` +
+		`cd && CLAUDE_CODE_OAUTH_TOKEN="$(cat ` + tokenFile + `)" claude -p --output-format json ` + quoteAll(args)
 }
 
-// ClaudeLogin installs Claude Code there if needed and stores the token,
-// which travels through stdin so it never shows up in a command line.
+// ClaudeLogin stores the token for Claude Code there. It travels through
+// stdin so it never shows up in a command line.
 func (r Client) ClaudeLogin(ctx context.Context, token string) error {
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return errors.New("invalid token")
 	}
-	if err := r.show(ctx, findClaude+`[ -x "$c" ] || curl -fsSL https://claude.ai/install.sh | bash`); err != nil {
-		return err
-	}
+	return r.write(ctx, `"$HOME/.config/tentacles"`, tokenFile, token)
+}
+
+// write puts content in a private file there, through stdin. dir and path are
+// already quoted for the shell.
+func (r Client) write(ctx context.Context, dir, path, content string) error {
 	args := append(append([]string{}, sshOptions...), string(r.Host),
-		`umask 077; mkdir -p "$HOME/.config/tentacles" && cat > `+tokenFile)
+		"umask 077; mkdir -p "+dir+" && cat > "+path)
 	c := exec.CommandContext(ctx, "ssh", args...)
-	c.Stdin, c.Stdout, c.Stderr = strings.NewReader(token), r.Out, r.Err
+	c.Stdin, c.Stdout, c.Stderr = strings.NewReader(content), r.Out, r.Err
 	return explain(c.Run())
 }
 
@@ -353,21 +311,14 @@ func (r Client) interactive(ctx context.Context, name string, args ...string) er
 	return explain(c.Run())
 }
 
-// Setup prepares a new Mac from here: SSH key, system and OrbStack.
-func (r Client) Setup(ctx context.Context, diskGB, memoryGB int) error {
-	if memoryGB < 1 {
-		return errors.New("memory must be at least 1 GB")
-	}
-	fmt.Fprintln(r.Out, "1/3 SSH key")
+// Setup connects to a new Mac and prepares it: SSH key, SSH rules and daemon.
+func (r Client) Setup(ctx context.Context) error {
+	fmt.Fprintln(r.Out, "1/2 SSH key")
 	if err := r.ensureKey(ctx); err != nil {
 		return err
 	}
-	fmt.Fprintln(r.Out, "2/3 System (asks for the other Mac's user password)")
-	if err := r.sudo(ctx, fmt.Sprintf("prepare --disk %d", diskGB)); err != nil {
-		return err
-	}
-	fmt.Fprintln(r.Out, "3/3 Containers")
-	return r.show(ctx, orbScript(memoryGB))
+	fmt.Fprintln(r.Out, "2/2 System (asks for the other Mac's user password)")
+	return r.sudo(ctx, "prepare")
 }
 
 func (r Client) reachable(ctx context.Context) bool {
@@ -399,13 +350,40 @@ func (r Client) ensureKey(ctx context.Context) error {
 	return nil
 }
 
-// orbScript points a new OrbStack at the limited volume before its first
-// start, and leaves an existing configuration alone.
-func orbScript(memoryGB int) string {
-	config := fmt.Sprintf(`{"data_dir": "/Volumes/Jobs/orbstack", "memory_mib": %d, "docker.expose_ports_to_lan": false, "machines.expose_ports_to_lan": false, "setup.use_admin": false}`, memoryGB*1024)
-	return `set -e; umask 077; mkdir -p "$HOME/.orbstack" /Volumes/Jobs/projects /Volumes/Jobs/orbstack; ` +
-		`f="$HOME/.orbstack/vmconfig.json"; [ -e "$f" ] || printf '%s\n' ` + Quote(config) + ` > "$f"; ` +
-		orbBin + ` start >/dev/null; ` +
-		`grep -q '"/Volumes/Jobs/' "$f" || echo 'warning: OrbStack was already set up and keeps its data outside the Jobs volume, with no disk limit' >&2; ` +
-		dockerBin + ` run --rm hello-world >/dev/null && echo 'a test container ran'`
+const extensionDir = `"$HOME/.tentacles/extensions"`
+
+// extendScript installs an extension that was copied to name.new, unless it
+// already works, and keeps it for Check only once it does.
+func extendScript(name string, settings [][2]string) string {
+	s := "set -eu; cd " + extensionDir + "; " + setPath
+	for _, kv := range settings {
+		s += "export " + kv[0] + "=" + Quote(kv[1]) + "; "
+	}
+	return s + ". ./" + name + ".new; " +
+		"if check; then echo 'already working'; else install; check || { echo 'installed, but its check fails' >&2; exit 1; }; echo 'installed'; fi; " +
+		"mv " + name + ".new " + name + ".sh"
+}
+
+// Extend installs an extension there. It has a terminal, so the script can
+// use sudo.
+func (r Client) Extend(ctx context.Context, name, script string, settings [][2]string) error {
+	if _, err := r.read(ctx, job("allowed")); err != nil {
+		return err
+	}
+	if err := r.write(ctx, extensionDir, `"$HOME/.tentacles/extensions/`+name+`.new"`, script); err != nil {
+		return err
+	}
+	return r.interactive(ctx, "ssh", "-t", string(r.Host), "/bin/sh -c "+Quote(extendScript(name, settings)))
+}
+
+const checkScript = "cd " + extensionDir + ` 2>/dev/null || exit 0; ` + setPath + `bad=0
+for f in *.sh; do
+	[ -e "$f" ] || continue
+	if (. "./$f"; check) >/dev/null 2>&1; then echo "ok      ${f%.sh}"; else echo "FAILED  ${f%.sh}"; bad=1; fi
+done
+exit $bad`
+
+// Check runs the check of every extension installed there.
+func (r Client) Check(ctx context.Context) error {
+	return r.show(ctx, "/bin/sh -c "+Quote(checkScript))
 }

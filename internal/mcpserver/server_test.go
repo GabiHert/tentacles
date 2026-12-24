@@ -60,7 +60,7 @@ func TestToolsLeaveOutProtection(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	want := "ask_claude cancel_job job_logs list_jobs list_macs pull_result run_job"
+	want := "ask_claude cancel_job check_mac job_logs list_jobs list_macs pull_result run_job"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
@@ -68,17 +68,16 @@ func TestToolsLeaveOutProtection(t *testing.T) {
 
 func TestCalls(t *testing.T) {
 	cs := connect(t, `printf '%s' "$last"`)
-	if s, bad := use(t, cs, "job_logs", map[string]any{"job": "a-1"}); bad || !strings.HasSuffix(s, "logs --tail 200 a-1") {
+	if s, bad := use(t, cs, "job_logs", map[string]any{"job": "a-1"}); bad || !strings.HasSuffix(s, "job logs '--tail=200' '--follow=false' '--' 'a-1'") {
 		t.Fatal(s)
 	}
 	if s, bad := use(t, cs, "ask_claude", map[string]any{"prompt": "--dangerously-skip-permissions"}); bad || !strings.HasSuffix(s, "'--' '--dangerously-skip-permissions'") {
 		t.Fatal(s)
 	}
 	for name, args := range map[string]map[string]any{
-		"cancel_job":  {"job": "a;id"},
 		"list_jobs":   {"mac": "missing"},
 		"pull_result": {"project_dir": t.TempDir(), "path": "../x"},
-		"run_job":     {"project_dir": "/", "image": "a", "command": []string{"b"}},
+		"run_job":     {"project_dir": "/", "command": []string{"b"}},
 	} {
 		if s, bad := use(t, cs, name, args); !bad {
 			t.Errorf("%s accepted %v: %s", name, args, s)

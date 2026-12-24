@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,9 +29,8 @@ func TestProjectName(t *testing.T) {
 	}
 }
 
-func TestStartScriptQuotesUserInput(t *testing.T) {
-	s := startScript("p", "p-1", "x; id", []string{"sh", "-c", "a && b"})
-	if !strings.HasSuffix(s, `'x; id' 'sh' '-c' 'a && b'`) {
+func TestJobQuotesUserInput(t *testing.T) {
+	if s := job("start", "p", "sh", "-c", "a && b; $(id)"); !strings.HasSuffix(s, ` job start 'p' 'sh' '-c' 'a && b; $(id)'`) {
 		t.Fatal(s)
 	}
 }
@@ -105,26 +103,51 @@ func TestProjectDirRefusesHomeAndAbove(t *testing.T) {
 	}
 }
 
-func TestOrbScriptWritesConfigOnce(t *testing.T) {
-	s := orbScript(4)
-	s = s[:strings.Index(s, orbBin)] // stop before OrbStack starts
+func TestExtendAndCheck(t *testing.T) {
 	home := t.TempDir()
-	s = strings.ReplaceAll(s, " /Volumes/Jobs/", " "+home+"/")
-	run := func() string {
-		c := exec.Command("/bin/zsh", "-c", s)
+	dir := filepath.Join(home, ".tentacles", "extensions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sh := func(script string) (string, error) {
+		c := exec.Command("/bin/sh", "-c", script)
 		c.Env = append(os.Environ(), "HOME="+home)
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	extend := func(name, body string, settings ...[2]string) (string, error) {
+		if err := os.WriteFile(filepath.Join(dir, name+".new"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		b, _ := os.ReadFile(filepath.Join(home, ".orbstack", "vmconfig.json"))
-		return string(b)
+		return sh(extendScript(name, settings))
 	}
-	var cfg map[string]any
-	if err := json.Unmarshal([]byte(run()), &cfg); err != nil || cfg["memory_mib"] != 4096.0 || cfg["data_dir"] != "/Volumes/Jobs/orbstack" {
-		t.Fatal(cfg, err)
+	const good = `check() { [ -e "$HOME/good" ]; }
+install() { echo "size $SIZE"; touch "$HOME/good"; }`
+	if out, err := extend("good", good, [2]string{"SIZE", "it's 4"}); err != nil || out != "size it's 4\ninstalled\n" {
+		t.Fatal(out, err)
 	}
-	os.WriteFile(filepath.Join(home, ".orbstack", "vmconfig.json"), []byte("mine"), 0o600)
-	if got := run(); got != "mine" {
-		t.Fatalf("overwrote the config: %s", got)
+	if out, err := extend("good", good); err != nil || out != "already working\n" {
+		t.Fatal(out, err)
+	}
+	for name, body := range map[string]string{
+		"useless": "check() { false; }\ninstall() { true; }",
+		"failing": "check() { false; }\ninstall() { false; touch \"$HOME/went-on\"; }",
+	} {
+		if out, err := extend(name, body); err == nil {
+			t.Errorf("%s: %s", name, out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, name+".sh")); err == nil {
+			t.Errorf("%s was kept", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "went-on")); err == nil {
+		t.Error("install went on after a failure")
+	}
+	if out, err := sh(checkScript); err != nil || out != "ok      good\n" {
+		t.Fatal(out, err)
+	}
+	os.Remove(filepath.Join(home, "good"))
+	if out, err := sh(checkScript); err == nil || out != "FAILED  good\n" {
+		t.Fatal(out, err)
 	}
 }

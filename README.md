@@ -2,7 +2,7 @@
 
 # tentacles
 
-Turns borrowed Macs into extensions of your own. You send jobs over SSH, and each Mac works only while its lid is closed and its charger is connected. If someone opens the lid or unplugs it, a daemon kills every process of the job user and gives sleep back to macOS.
+Connects your Mac to borrowed ones over SSH, so that you and Claude can run heavy jobs there. You send the jobs, and each Mac works only while its lid is closed and its charger is connected. If someone opens the lid or unplugs it, a daemon kills every process of the job user and gives sleep back to macOS.
 
 ## Getting started
 
@@ -32,12 +32,10 @@ tentacles setup office jobs@office-mac.local
 The first time, SSH asks you to confirm the address (`yes`) and for the user's password. Then `sudo` asks for the same password. The rest is automatic:
 
 - creates an SSH key if you have none, and turns off password login **for the job user only**;
-- creates the `Jobs` volume, capped at 20 GB;
-- installs OrbStack after checking its signature, capped at 4 GB of memory;
-- installs the daemon, in maintenance for 1 hour;
-- runs a test container, adds the Mac to your list and installs the Claude Code skill.
+- installs the daemon that protects the owner, in maintenance for 1 hour;
+- adds the Mac to your list and installs the Claude Code skill on yours.
 
-For other limits: `tentacles setup --disk 40 --memory 8 office jobs@office-mac.local`. If a step fails, fix the cause and run the same command again.
+Nothing else is installed. If your jobs need more than macOS has, add it with [extensions](#extensions). If a step fails, fix the cause and run the same command again.
 
 ### 3. Start working
 
@@ -52,10 +50,9 @@ It is ready when you see `mode: working`.
 ### Good to know
 
 - **FileVault:** after a restart, the borrowed Mac stops at the password screen, and nothing runs until someone unlocks it.
-- **Secrets:** FileVault does not protect the `Jobs` volume.
-- **OrbStack:** free for personal use only. See its [license](https://docs.orbstack.dev/licensing).
+- **Access:** jobs run directly on the borrowed Mac as the job user, which is an administrator. Send only code you trust.
 - **Update:** run the installer again, then `tentacles -m office deploy`.
-- **Remove:** on the borrowed Mac, `sudo tentacles uninstall` removes the daemon. OrbStack, the volume and the rule in `/etc/ssh/sshd_config.d/050-tentacles.conf` stay, for you to delete if you want.
+- **Remove:** on the borrowed Mac, `sudo tentacles uninstall` removes the daemon. The rule in `/etc/ssh/sshd_config.d/050-tentacles.conf`, `~/.tentacles` and whatever extensions installed stay, for you to delete if you want.
 - **Log:** `/var/log/tentacles.log`, on the borrowed Mac.
 
 ## Usage
@@ -63,7 +60,7 @@ It is ready when you see `mode: working`.
 ```bash
 cd my-project
 tentacles macs
-tentacles run --image node:22 -- sh -c "npm ci && npm test"
+tentacles run -- sh -c "npm ci && npm test"
 tentacles logs -f
 tentacles pull dist
 tentacles -m office jobs
@@ -71,7 +68,52 @@ tentacles -m office jobs
 
 The copy leaves out `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists. Each Mac runs one job at a time. A job killed by the lid does not restart on its own yet.
 
-`tentacles claude "question"` runs Claude Code on the borrowed Mac and prints JSON. Run `tentacles claude-login` once first: it installs Claude Code there and stores a token for your account.
+`tentacles claude "question"` runs Claude Code on the borrowed Mac and prints JSON. To set it up, run `tentacles extend claude-code` and then `tentacles claude-login`, which stores a token for your account there.
+
+## Extensions
+
+An extension adds software to a borrowed Mac and knows how to check that it works.
+
+```bash
+tentacles extensions
+tentacles extend disk-limit orbstack DISK_GB=40 MEMORY_GB=8
+tentacles check
+```
+
+These come with tentacles:
+
+| Name | What it adds |
+| --- | --- |
+| `claude-code` | Claude Code, for `tentacles claude` |
+| `disk-limit` | a volume with a size limit for project copies, 20 GB by default. FileVault does not protect it, so keep secrets out |
+| `orbstack` | containers, with 4 GB of memory by default. Install `disk-limit` first to cap their disk too. Free for personal use only: see its [license](https://docs.orbstack.dev/licensing) |
+
+With `orbstack`, a job can use containers: `tentacles run -- docker run --rm -v .:/app -w /app node:22 npm test`.
+
+### Write your own
+
+`tentacles extensions new node` creates `~/.config/tentacles/extensions/node.sh`. Fill in two shell functions:
+
+```bash
+# description: Node.js 22, from Homebrew
+
+check() {
+	node --version | grep -q '^v22'
+}
+
+install() {
+	brew install node@22 && brew link --force node@22
+}
+```
+
+Then run `tentacles extend node`. The script runs on the borrowed Mac, as the job user:
+
+- `check` decides everything: `install` runs only if it fails, and the extension counts as installed only once it passes.
+- `install` stops at the first command that fails, and may use `sudo`.
+- `NAME=value` arguments reach the script as environment variables.
+- A file with the name of a built-in extension replaces it.
+
+`check` alone is useful too, to validate anything a job depends on. `tentacles check` runs the checks of everything installed on that Mac.
 
 ## Modes
 
@@ -103,7 +145,7 @@ The skill that `setup` installs is enough for Claude Code. For Claude Desktop an
 }
 ```
 
-The MCP server lists Macs, runs, follows and cancels jobs, brings results back and asks questions to the Claude Code over there. It leaves out `on`, `off`, `setup`, `deploy`, `add` and `clean` on purpose: those stay with you.
+The MCP server lists Macs, runs, follows and cancels jobs, brings results back and asks questions to the Claude Code over there. It leaves out `on`, `off`, `setup`, `extend`, `deploy`, `add` and `clean` on purpose: those stay with you.
 
 ## Development
 
@@ -117,9 +159,7 @@ go build -o tentacles .
 
 `--dry-run` reads the real sensors but only logs what it would do.
 
-`TENTACLES_SLOW=1 go test ./internal/prepare` also tests creating the volume, on a disk image, and downloading OrbStack.
-
-To publish a version, with `main` already pushed: `scripts/release.sh v0.4.0`.
+To publish a version, with `main` already pushed: `scripts/release.sh v0.5.0`.
 
 | Folder | What it holds |
 | --- | --- |
@@ -127,8 +167,10 @@ To publish a version, with `main` already pushed: `scripts/release.sh v0.4.0`.
 | `internal/daemon`, `sensors`, `procs` | the watch, the Mac's state and the kill |
 | `internal/ctl` | the socket between the command and the daemon |
 | `internal/macs` | the list of Macs and aliases |
-| `internal/remote` | jobs, copies and Claude Code over SSH |
+| `internal/remote` | everything done over SSH, from your Mac |
+| `internal/jobs` | running jobs, on the borrowed Mac |
+| `internal/extensions` | finding extensions, and the built-in ones |
 | `internal/mcpserver` | the MCP tools |
-| `internal/prepare` | preparing a new Mac |
+| `internal/prepare` | SSH rules and daemon on a new Mac |
 | `internal/install` | the LaunchDaemon |
 | `skill` | the skill, embedded in the binary |
