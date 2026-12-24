@@ -42,7 +42,7 @@ type Service struct {
 	show          Show
 	setup         *setupRun
 
-	visible bool // as last asked
+	visible bool      // as last asked
 	acting  int       // actions under way
 	opened  time.Time // when the popover or the window was last on screen
 	started time.Time
