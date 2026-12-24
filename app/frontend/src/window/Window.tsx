@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { State, Tab } from '../api';
+import type { Job, State, Tab } from '../api';
 import { Setup, type SetupInitial } from '../setup/Setup';
 import { useCall } from '../shared/context';
 import { codeOf, errorText } from '../shared/errors';
-import { jobsOf, liveJobs, type QueueJob } from '../shared/jobs';
+import { liveJobs } from '../shared/jobs';
 import { look, tone } from '../shared/modes';
 import { Octo } from '../shared/Octo';
 import { stoppedOn, useStart } from '../shared/useStart';
@@ -43,7 +43,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const starts = useStart(state.macs, (e, m) => setToast(errorText(e, { mac: m.alias, user: m.user })));
 
   const l = mac && look(mac, state);
-  const jobs = mac ? jobsOf(mac) : [];
+  const jobs = mac ? mac.jobs : [];
   const live = mac ? liveJobs(mac) : [];
   const waiting = live.filter((j) => j.state === 'waiting');
   const active = live.filter((j) => j.state !== 'waiting');
@@ -59,7 +59,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const dialogJob = dialogMac?.jobs.find((j) => j.name === dialog?.job);
 
   const password = (target: string, name = mac!.alias) => ask({ kind: 'password', mac: name, target, values: { pw: '' } });
-  const again = (name: string, job?: QueueJob) => ask({ kind: 'newjob', mac: name, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
+  const again = (name: string, job?: Job) => ask({ kind: 'newjob', mac: name, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
 
   useLayoutEffect(() => {
     if (dialog && isOver(dialog, dialogMac, state.now)) dialogs.shut();
@@ -82,7 +82,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
     if (show.job) setPicked(show.job);
     const target = state.macs.find((m) => m.alias === show.mac) ?? mac;
     if (show.dialog === 'repair' && target) password('repair', target.alias);
-    if (show.dialog === 'newjob' && target) again(target.alias, jobsOf(target).find((j) => j.name === show.job));
+    if (show.dialog === 'newjob' && target) again(target.alias, target.jobs.find((j) => j.name === show.job));
   }, [state.show.id]);
 
   // The password was accepted once the work it was for is under way.

@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Actions, Mac, State } from '../api';
+import type { Actions, Job, Mac, State } from '../api';
 import { useCall } from '../shared/context';
 import { codeOf, errorText } from '../shared/errors';
 import { duration, percent, secondsBetween, size } from '../shared/format';
-import { canCancel, liveJobs, popoverJobs, type QueueJob } from '../shared/jobs';
+import { canCancel, liveJobs, popoverJobs } from '../shared/jobs';
 import { dotted, look, tone, type Look } from '../shared/modes';
 import { Octo } from '../shared/Octo';
 import { stoppedOn, useStart, type Start } from '../shared/useStart';
@@ -177,7 +177,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
   );
 }
 
-function jobLine(job: QueueJob, now: string): { text: string; color: string } {
+function jobLine(job: Job, now: string): { text: string; color: string } {
   const going = job.state === 'running' || job.state === 'cancelling';
   const end = job.ended ?? (going ? now : undefined);
   const time = end && job.started ? duration(secondsBetween(job.started, end)) : '';
@@ -219,7 +219,7 @@ function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts, 
   const busy = live.some((j) => j.state !== 'waiting');
   const more = live.length - jobs.length;
   // With several rows, each button says which job it is for.
-  const named = (word: string, job: QueueJob) => (jobs.length > 1 ? `${word}, ${job.command}` : undefined);
+  const named = (word: string, job: Job) => (jobs.length > 1 ? `${word}, ${job.command}` : undefined);
   const stats = l.live ? mac.stats : undefined;
   const show = (view: Actions['openWindow']['in']) => run('openWindow', view);
 

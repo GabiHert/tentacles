@@ -1,11 +1,11 @@
 import { useId, useLayoutEffect, useRef } from 'react';
-import type { Mac } from '../api';
+import type { Job, Mac } from '../api';
 import { duration, secondsBetween } from '../shared/format';
-import { canCancel, isLive, jobsOf, type QueueJob } from '../shared/jobs';
+import { canCancel, isLive } from '../shared/jobs';
 import { useOutput } from './useOutput';
 
 /** How a job went, in the words of the card and the table. */
-export function outcome(job: QueueJob): { result: string; color: string; before: string } {
+export function outcome(job: Job): { result: string; color: string; before: string } {
   switch (job.state) {
     case 'running': return { result: 'Running', color: 'c-coral', before: 'for' };
     case 'cancelling': return { result: 'Cancelling', color: 'c-mute', before: 'after' };
@@ -22,7 +22,7 @@ export function outcome(job: QueueJob): { result: string; color: string; before:
 }
 
 /** Empty while it waits, or when it stopped and nothing says when. */
-function took(job: QueueJob, now: string): string {
+function took(job: Job, now: string): string {
   const end = job.ended ?? (isLive(job) ? now : undefined);
   return end && job.started ? duration(secondsBetween(job.started, end)) : '';
 }
@@ -54,7 +54,7 @@ function Log({ text, label }: { text: string; label: string }) {
 }
 
 interface CardProps {
-  job: QueueJob;
+  job: Job;
   now: string;
   output: string;
   canRun: boolean;
@@ -100,7 +100,7 @@ export function LiveCard({ mac, ...card }: Omit<CardProps, 'output'> & { mac: st
 }
 
 /** One line for each job waiting its turn. */
-export function WaitingLines({ jobs, cancel }: { jobs: QueueJob[]; cancel: (job: string) => void }) {
+export function WaitingLines({ jobs, cancel }: { jobs: Job[]; cancel: (job: string) => void }) {
   return (
     <section className="card waiting">
       {jobs.map((job) => (
@@ -136,7 +136,7 @@ export function JobTable({ mac, now, selected, pick }: TableProps) {
           </tr>
         </thead>
         <tbody>
-          {jobsOf(mac).map((job) => {
+          {mac.jobs.map((job) => {
             const { result, color } = outcome(job);
             return (
               <tr key={job.name} className={job.name === selected ? 'on' : undefined}>

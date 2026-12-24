@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
+import type { Job } from '../api';
 import { useCall } from '../shared/context';
 import { errorText } from '../shared/errors';
-import type { QueueJob } from '../shared/jobs';
 import { stripAnsi } from '../shared/format';
 
 /** The output of the job on screen, read every 2 s while it runs. */
-export function useOutput(mac: string, job: QueueJob | undefined): string {
+export function useOutput(mac: string, job: Job | undefined): string {
   const call = useCall();
   const [read, setRead] = useState({ key: '', text: '', error: '' });
   const name = job?.name;

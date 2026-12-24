@@ -38,7 +38,7 @@ export function queued(name: string, held: 'paused' | 'waiting', why: string, mi
   return {
     name, command: `cmd-${name}`, project: 'api', state: held, why, exitCode: 0,
     started: waiting ? '' : ago(minutes), queued: ago(minutes), folder: '~/code/api',
-  } as unknown as Job;
+  };
 }
 
 export const jobs = (first: JobState = 'running', cause?: Job['cause']): Job[] => [
