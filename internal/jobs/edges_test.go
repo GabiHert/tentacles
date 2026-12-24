@@ -1,3 +1,5 @@
+//go:build darwin
+
 package jobs
 
 // What happens between two steps: the lid opening before a start, a disk that
@@ -12,13 +14,43 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
-// processState is what ps says of a process: T while it is stopped, Z once it
-// ended and nobody waited for it, empty when it is gone.
+// processState is T while a process is stopped, Z once it ended and nobody
+// waited for it, R otherwise, and empty when it is gone. It asks the kernel:
+// ps is not allowed everywhere tests run.
 func processState(pid int) string {
-	out, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	return strings.TrimSpace(string(out))
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(k.Proc.P_pid) != pid {
+		return ""
+	}
+	return stateLetter(k.Proc.P_stat)
+}
+
+func stateLetter(stat int8) string {
+	switch stat {
+	case procStopped:
+		return "T"
+	case procZombie:
+		return "Z"
+	}
+	return "R"
+}
+
+// zombies counts the children of a process that nobody waited for.
+func zombies(t *testing.T, parent int) (n int) {
+	all, err := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range all {
+		if int(k.Eproc.Ppid) == parent && k.Proc.P_stat == procZombie {
+			n++
+		}
+	}
+	return n
 }
 
 // lidOpens stands for a lid that opens while the processes are looked at.
@@ -299,16 +331,11 @@ func TestSupervisorsAreReaped(t *testing.T) {
 	c := h.send("c", h.hold("c"), 0.1)
 	d := h.send("d", "true", heavy)
 	h.ended(d.Name)
-	dispatcher := strconv.Itoa(h.dispatcher())
-	h.until("no zombie", func() bool {
-		out, _ := exec.Command("ps", "-axo", "ppid=,stat=").Output()
-		for line := range strings.Lines(string(out)) {
-			if f := strings.Fields(line); len(f) == 2 && f[0] == dispatcher && strings.HasPrefix(f[1], "Z") {
-				return false
-			}
-		}
-		return true
-	})
+	dispatcher := h.dispatcher()
+	if dispatcher == 0 {
+		t.Fatal("no dispatcher")
+	}
+	h.until("no zombie", func() bool { return zombies(t, dispatcher) == 0 })
 	h.release("c")
 	h.ended(c.Name)
 }
