@@ -173,11 +173,12 @@ export function DialogView({ dialogs, state, mac, job, toast, started }: Props) 
       }
       case 'cancel':
         return {
-          title: 'Cancel this job?', text: `It stops now. Its output and files stay on ${alias}.`, no: 'Keep running', yes: 'Cancel job',
+          title: 'Cancel this job?', text: job?.state === 'waiting' ? 'It has not started. It leaves the queue.' : `It stops now. Its output and files stay on ${alias}.`, no: 'Keep running', yes: 'Cancel job',
           go: () => { shut(); run({ action: 'cancelJob', input: { mac: alias, job: d.job! } }, alias); },
         };
       case 'clean': {
-        const busy = mac?.jobs.some((j) => j.state === 'running' || j.state === 'cancelling');
+        // A current Mac keeps live jobs out of a clean; an older one is not asked while one runs.
+        const busy = mac?.versionState !== 'current' && mac?.jobs.some((j) => j.state === 'running' || j.state === 'cancelling');
         return {
           title: 'Clean finished jobs?',
           text: `Deletes the list and its output from ${alias}. This cannot be undone.`,

@@ -11,6 +11,14 @@ import { chrome, serve } from './chrome.mjs';
 import { boards, designScript } from './design.mjs';
 import { compare, decode, encode } from './png.mjs';
 
+// Boards that differ from the design on purpose, and why.
+const newJob = 'New job is enabled while a job runs; the board draws it disabled';
+const intended = Object.fromEntries([
+  'Overview', 'Jobs', 'Extensions', 'Settings', 'WinMaintenance', 'WinCancel', 'WinCancelling', 'WinRemove', 'WinNotify',
+  'WinExtPassword', 'WinExtWrong', 'WinExtInstalling', 'WinExtFail', 'WinExtChecking', 'WinExtCreate', 'WinExtBadName', 'WinExtCreated',
+  'WinUpChecking', 'WinUpNew', 'WinUpDown', 'WinUpFail', 'WinMacUpdating', 'WinMacUpFail',
+].map((name) => [name, newJob]));
+
 const [out, ...only] = process.argv.slice(2);
 if (!out) throw new Error('usage: compare.mjs <output folder> [board ...]');
 const design = process.env.DESIGN ?? join(homedir(), 'tentacles-design');
@@ -44,7 +52,7 @@ setTimeout(async () => { await document.fonts.ready; setTimeout(() => (window.re
     table.push([b.name, percent]);
   }
   table.sort((a, b) => b[1] - a[1]);
-  const text = ['| board | pixels that differ |', '|---|---|', ...table.map(([n, p]) => `| ${n} | ${p.toFixed(2)} % |`)].join('\n') + '\n';
+  const text = ['| board | pixels that differ | intended |', '|---|---|---|', ...table.map(([n, p]) => `| ${n} | ${p.toFixed(2)} % | ${intended[n] ?? ''} |`)].join('\n') + '\n';
   writeFileSync(join(out, only.length ? `diff-${only[0]}.md` : 'diff.md'), text);
   console.log(text);
   console.log(`${table.length} boards, ${table.filter(([, p]) => p > 2).length} over 2 %`);

@@ -37,7 +37,7 @@ describe('popover', () => {
   it('cancels the job of the row, after asking', async () => {
     const p = popover(one([run('r1'), waits('w')]));
     await click('Cancel, cmd-w');
-    has('Cancel this job? Its output is kept.');
+    has('Cancel this job? It has not started. It leaves the queue.');
     await click('Cancel job');
     expect(p.sent('cancelJob')).toEqual([{ mac: 'office', job: 'w' }]);
     await click('Output, cmd-r1');
@@ -155,6 +155,46 @@ describe('jobs tab', () => {
     await click('Cancel job', -1);
     expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'w' }]);
     expect(w.sent('output')).toEqual([]);
+  });
+});
+
+describe('cleaning and cancelling with a queue', () => {
+  const live = () => [done('d'), waits('w'), run('r')];
+  const clean = () => screen.getByRole('button', { name: 'Clean' }) as HTMLButtonElement;
+
+  it('cleans the finished ones while jobs are live on a current Mac', async () => {
+    const w = win(one(live()), { tab: 'jobs' });
+    await click('Clean finished jobs');
+    lacks('Wait for the running job');
+    await click('Clean');
+    expect(w.sent('cleanJobs')).toEqual([{ mac: 'office', projects: false }]);
+  });
+
+  it('still waits for the running job on an older Mac', async () => {
+    win(one(live(), { versionState: 'old', version: '0.4.0' }), { tab: 'jobs' });
+    await click('Clean finished jobs');
+    has('Wait for the running job, or cancel it first.');
+    expect(clean().disabled).toBe(true);
+  });
+
+  it('asks about a waiting job as one that never started', async () => {
+    const w = win(one(live()));
+    await click('Cancel, cmd-w');
+    has('It has not started. It leaves the queue.');
+    lacks('It stops now');
+    await w.update(one([done('d'), run('w'), run('r')]));
+    has('It stops now. Its output and files stay on office.');
+    lacks('has not started');
+  });
+
+  it('asks the same in the popover', async () => {
+    popover(one(live()));
+    await click('Cancel, cmd-w');
+    has('Cancel this job? It has not started. It leaves the queue.');
+    lacks('Its output is kept.');
+    await click('Keep running');
+    await click('Cancel, cmd-r');
+    has('Cancel this job? Its output is kept.');
   });
 });
 

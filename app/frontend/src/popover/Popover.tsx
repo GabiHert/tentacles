@@ -226,7 +226,7 @@ function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts, 
   const cancelled = confirm?.kind === 'cancel' ? jobs.find((j) => j.name === confirm.job && canCancel(j)) : undefined;
   const asked =
     cancelled
-      ? { text: 'Cancel this job? Its output is kept.', keep: 'Keep running', label: 'Cancel job', yes: () => run('cancelJob', { mac: mac.alias, job: cancelled.name }, mac) }
+      ? { text: `Cancel this job? ${cancelled.state === 'waiting' ? 'It has not started. It leaves the queue.' : 'Its output is kept.'}`, keep: 'Keep running', label: 'Cancel job', yes: () => run('cancelJob', { mac: mac.alias, job: cancelled.name }, mac) }
       : confirm?.kind === 'resume'
         ? { text: `Its lid is open. Ending maintenance closes the session of the user ${mac.user} there, with any unsaved work.`, keep: 'Not now', label: 'End it', yes: () => run('resume', { mac: mac.alias, confirmed: true }, mac) }
         : undefined;
