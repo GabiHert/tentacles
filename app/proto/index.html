@@ -1,0 +1,2 @@
+<!doctype html><title>tentacles</title><body style="margin:0;background:#0E1533;color:#F1F3FC;font:16px system-ui;padding:40px"><h1>window</h1><p id=o>waiting</p>
+<script>fetch('/api/ping',{method:'POST',body:JSON.stringify({from:'window'})}).then(r=>r.text()).then(t=>o.textContent=t)</script>

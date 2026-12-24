@@ -1,3 +1,9 @@
 /tentacles
 /dist/
 .DS_Store
+
+build/bin/
+build/release/
+node_modules/
+app/frontend/dist/*
+!app/frontend/dist/.gitkeep

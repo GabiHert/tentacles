@@ -1,0 +1,348 @@
+// The status item and the popover, which Wails v2 does not have. Everything
+// here runs on the main thread; the exported functions hop to it.
+#import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
+#import "menubar.h"
+
+extern void menubarEvent(int kind);
+enum { EventPopoverShown = 1, EventPopoverHidden, EventWindowShown, EventWindowHidden, EventQuit };
+
+@interface TentaclesPanel : NSPanel
+@end
+@implementation TentaclesPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (void)cancelOperation:(id)sender { mbHidePopover(); }
+@end
+
+@interface TentaclesMenuBar : NSObject <NSWindowDelegate, NSMenuDelegate>
+@property(strong) NSStatusItem *item;
+@property(strong) TentaclesPanel *panel;
+@property(strong) WKWebView *web;
+@property(weak) NSWindow *window;
+@property(strong) id outside;
+@property(strong) NSURL *url;
+@property NSTimeInterval hiddenAt;
+@property BOOL inDock;
+@end
+
+static TentaclesMenuBar *bar;
+
+static void onMain(dispatch_block_t f) {
+	if (NSThread.isMainThread) f();
+	else dispatch_async(dispatch_get_main_queue(), f);
+}
+
+static void onMainWait(dispatch_block_t f) {
+	if (NSThread.isMainThread) f();
+	else dispatch_sync(dispatch_get_main_queue(), f);
+}
+
+static WKWebView *findWebView(NSView *v) {
+	if ([v isKindOfClass:WKWebView.class]) return (WKWebView *)v;
+	for (NSView *s in v.subviews) {
+		WKWebView *w = findWebView(s);
+		if (w) return w;
+	}
+	return nil;
+}
+
+// The octopus of the design, in its 392 by 372 box, as a template image so
+// macOS colors it for light, dark and highlighted menu bars.
+static void drawOctopus(NSRect r) {
+	NSAffineTransform *t = [NSAffineTransform transform];
+	[t translateXBy:r.origin.x yBy:r.origin.y + r.size.height];
+	[t scaleXBy:r.size.width / 392 yBy:-r.size.height / 372];
+	[t translateXBy:-60 yBy:-76];
+	[NSGraphicsContext saveGraphicsState];
+	[t concat];
+	[NSColor.blackColor set];
+	NSBezierPath *arms = [NSBezierPath bezierPath];
+	arms.lineWidth = 38;
+	arms.lineCapStyle = NSLineCapStyleRound;
+	const CGFloat a[8][8] = {
+		{190, 268, 150, 330, 84, 318, 84, 262}, {84, 262, 84, 236, 92, 222, 92, 204},
+		{322, 268, 362, 330, 428, 318, 428, 262}, {428, 262, 428, 236, 420, 222, 420, 204},
+		{206, 290, 196, 372, 150, 392, 112, 372}, {306, 290, 316, 372, 362, 392, 400, 372},
+		{236, 296, 238, 360, 226, 398, 196, 424}, {276, 296, 274, 360, 286, 398, 316, 424}};
+	for (int i = 0; i < 8; i++) {
+		[arms moveToPoint:NSMakePoint(a[i][0], a[i][1])];
+		[arms curveToPoint:NSMakePoint(a[i][6], a[i][7])
+		     controlPoint1:NSMakePoint(a[i][2], a[i][3])
+		     controlPoint2:NSMakePoint(a[i][4], a[i][5])];
+	}
+	[arms stroke];
+	NSBezierPath *head = [NSBezierPath bezierPath];
+	[head moveToPoint:NSMakePoint(256, 92)];
+	[head curveToPoint:NSMakePoint(370, 206) controlPoint1:NSMakePoint(334, 92) controlPoint2:NSMakePoint(370, 146)];
+	[head curveToPoint:NSMakePoint(256, 316) controlPoint1:NSMakePoint(370, 262) controlPoint2:NSMakePoint(338, 316)];
+	[head curveToPoint:NSMakePoint(142, 206) controlPoint1:NSMakePoint(174, 316) controlPoint2:NSMakePoint(142, 262)];
+	[head curveToPoint:NSMakePoint(256, 92) controlPoint1:NSMakePoint(142, 146) controlPoint2:NSMakePoint(178, 92)];
+	[head fill];
+	NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationClear;
+	[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(188, 194, 52, 52)] fill];
+	[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(272, 194, 52, 52)] fill];
+	[NSGraphicsContext restoreGraphicsState];
+}
+
+@implementation TentaclesMenuBar
+
+- (void)willFinishLaunching:(NSNotification *)n {
+	// Wails has just asked for a Dock icon; this app lives in the menu bar.
+	[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+}
+
+- (void)didFinishLaunching:(NSNotification *)n {
+	[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+	// Wails also takes the focus. Hiding gives it back to the app in use, and
+	// unhiding lets the popover load before the first click.
+	dispatch_async(dispatch_get_main_queue(), ^{
+		if (self.inDock) return;
+		[NSApp hide:nil];
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+			if (NSApp.hidden) [NSApp unhideWithoutActivation];
+		});
+	});
+}
+
+- (void)willPowerOff:(NSNotification *)n {
+	// Wails refuses the system's request to quit, which would stop a restart.
+	menubarEvent(EventQuit);
+}
+
+- (void)start:(NSURL *)url size:(NSSize)size {
+	for (NSWindow *w in NSApp.windows) {
+		if ([w isKindOfClass:NSClassFromString(@"WailsWindow")]) self.window = w;
+	}
+	WKWebView *main = findWebView(self.window.contentView);
+	NSButton *close = [self.window standardWindowButton:NSWindowCloseButton];
+	close.target = self;
+	close.action = @selector(closeWindow:);
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowRestored:) name:NSWindowDidDeminiaturizeNotification object:self.window];
+
+	self.url = url;
+	self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+	self.item.autosaveName = @"tentacles";
+	self.item.button.target = self;
+	self.item.button.action = @selector(clicked:);
+	[self.item.button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown];
+
+	TentaclesPanel *p = [[TentaclesPanel alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+		styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+		backing:NSBackingStoreBuffered defer:NO];
+	p.level = NSPopUpMenuWindowLevel;
+	p.opaque = NO;
+	p.backgroundColor = NSColor.clearColor;
+	p.hasShadow = YES;
+	p.hidesOnDeactivate = NO;
+	p.releasedWhenClosed = NO;
+	p.animationBehavior = NSWindowAnimationBehaviorUtilityWindow;
+	p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+	p.delegate = self;
+	p.title = @"tentacles";
+	// The configuration carries the wails:// handler, so the popover loads the
+	// same assets and calls the same Go code as the window.
+	self.web = [[WKWebView alloc] initWithFrame:p.contentView.bounds configuration:main.configuration];
+	self.web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+	[self.web setValue:@NO forKey:@"drawsBackground"];
+	p.contentView.wantsLayer = YES;
+	p.contentView.layer.cornerRadius = 16;
+	p.contentView.layer.masksToBounds = YES;
+	[p.contentView addSubview:self.web];
+	[self.web loadRequest:[NSURLRequest requestWithURL:url]];
+	self.panel = p;
+}
+
+- (void)clicked:(id)sender {
+	NSEvent *e = NSApp.currentEvent;
+	if (e.type == NSEventTypeRightMouseDown || (e.modifierFlags & NSEventModifierFlagControl)) {
+		[self hidePopover];
+		NSMenu *m = [NSMenu new];
+		[[m addItemWithTitle:@"Open tentacles" action:@selector(openWindow:) keyEquivalent:@""] setTarget:self];
+		[m addItem:NSMenuItem.separatorItem];
+		[[m addItemWithTitle:@"Quit tentacles" action:@selector(quit:) keyEquivalent:@"q"] setTarget:self];
+		m.delegate = self;
+		self.item.menu = m;
+		[self.item.button performClick:nil];
+		return;
+	}
+	[self togglePopover];
+}
+
+// Without a menu, the next left click reaches clicked: again.
+- (void)menuDidClose:(NSMenu *)menu { self.item.menu = nil; }
+
+- (void)openWindow:(id)sender { mbShowWindow(0, 0); }
+- (void)quit:(id)sender { menubarEvent(EventQuit); }
+- (void)closeWindow:(id)sender { mbHideWindow(); }
+
+- (void)windowRestored:(NSNotification *)n { menubarEvent(EventWindowShown); }
+
+- (void)togglePopover {
+	// A click on the icon can first close the popover by taking the key status
+	// away. The same click must not open it again.
+	if (self.panel.visible) { [self hidePopover]; return; }
+	if (NSProcessInfo.processInfo.systemUptime - self.hiddenAt < 0.25) return;
+	[self place];
+	if (NSApp.hidden) [NSApp unhideWithoutActivation];
+	[self.panel makeKeyAndOrderFront:nil];
+	[self.panel makeFirstResponder:self.web];
+	[self.item.button highlight:YES];
+	__weak TentaclesMenuBar *me = self;
+	self.outside = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
+		handler:^(NSEvent *e) { [me hidePopover]; }];
+	menubarEvent(EventPopoverShown);
+}
+
+// place centers the popover under the icon, inside the icon's screen.
+- (void)place {
+	NSRect b = [self.item.button.window convertRectToScreen:self.item.button.frame];
+	NSScreen *screen = self.item.button.window.screen ?: NSScreen.mainScreen;
+	NSRect v = screen.visibleFrame;
+	NSSize s = self.panel.frame.size;
+	CGFloat x = MIN(MAX(NSMidX(b) - s.width / 2, NSMinX(v) + 8), NSMaxX(v) - s.width - 8);
+	[self.panel setFrameOrigin:NSMakePoint(x, NSMinY(b) - s.height - 6)];
+}
+
+- (void)hidePopover {
+	if (!self.panel.visible) return;
+	self.hiddenAt = NSProcessInfo.processInfo.systemUptime;
+	if (self.outside) { [NSEvent removeMonitor:self.outside]; self.outside = nil; }
+	[self.panel orderOut:nil];
+	[self.item.button highlight:NO];
+	menubarEvent(EventPopoverHidden);
+}
+
+- (void)windowDidResignKey:(NSNotification *)n { [self hidePopover]; }
+
+@end
+
+void mbInstall(void) {
+	bar = [TentaclesMenuBar new];
+	[NSNotificationCenter.defaultCenter addObserver:bar selector:@selector(didFinishLaunching:) name:NSApplicationDidFinishLaunchingNotification object:nil];
+	[NSNotificationCenter.defaultCenter addObserver:bar selector:@selector(willFinishLaunching:) name:NSApplicationWillFinishLaunchingNotification object:nil];
+	[NSWorkspace.sharedWorkspace.notificationCenter addObserver:bar selector:@selector(willPowerOff:) name:NSWorkspaceWillPowerOffNotification object:nil];
+}
+
+void mbStart(const char *popoverURL, int width, int height) {
+	NSURL *url = [NSURL URLWithString:@(popoverURL)];
+	onMain(^{ [bar start:url size:NSMakeSize(width, height)]; });
+}
+
+void mbSetIcon(int dimmed, int dot, int count, const char *label) {
+	NSString *say = @(label);
+	onMain(^{
+		CGFloat w = dot ? 26 : 19;
+		NSImage *(^octopus)(void) = ^{
+			return [NSImage imageWithSize:NSMakeSize(19, 18) flipped:NO drawingHandler:^BOOL(NSRect r) { drawOctopus(r); return YES; }];
+		};
+		NSImage *img;
+		if (dot) {
+			// A template image has one color, so the red dot needs a drawn icon.
+			NSStatusBarButton *b = bar.item.button;
+			img = [NSImage imageWithSize:NSMakeSize(w, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
+				NSImage *o = octopus();
+				[NSGraphicsContext saveGraphicsState];
+				CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+				CGContextBeginTransparencyLayer(c, NULL);
+				[o drawInRect:NSMakeRect(0, 0, 19, 18)];
+				BOOL dark = [[b.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+				[(dark ? NSColor.whiteColor : NSColor.blackColor) set];
+				NSRectFillUsingOperation(NSMakeRect(0, 0, 19, 18), NSCompositingOperationSourceIn);
+				CGContextEndTransparencyLayer(c);
+				[NSGraphicsContext restoreGraphicsState];
+				[[NSColor colorWithSRGBRed:0.90 green:0.30 blue:0.20 alpha:1] set];
+				[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(20, 6, 6, 6)] fill];
+				return YES;
+			}];
+		} else {
+			img = octopus();
+			img.template = YES;
+		}
+		NSStatusBarButton *b = bar.item.button;
+		b.image = img;
+		b.imagePosition = count > 0 ? NSImageLeft : NSImageOnly;
+		b.title = count > 0 ? [NSString stringWithFormat:@" %d", count] : @"";
+		b.appearsDisabled = dimmed != 0;
+		b.accessibilityLabel = say;
+		b.toolTip = say;
+	});
+}
+
+void mbShowWindow(int width, int height) {
+	onMain(^{
+		[bar hidePopover];
+		BOOL was = bar.window.visible;
+		// A Dock icon and a menu bar only while there is a window.
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		bar.inDock = YES;
+		if (width > 0 && !was) {
+			[bar.window setContentSize:NSMakeSize(width, height)];
+			[bar.window center];
+		}
+		if (NSApp.hidden) [NSApp unhideWithoutActivation];
+		if (bar.window.miniaturized) [bar.window deminiaturize:nil];
+		[bar.window makeKeyAndOrderFront:nil];
+		[NSApp activateIgnoringOtherApps:YES];
+		menubarEvent(EventWindowShown);
+	});
+}
+
+void mbHideWindow(void) {
+	onMain(^{
+		[bar.window orderOut:nil];
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		bar.inDock = NO;
+		menubarEvent(EventWindowHidden);
+	});
+}
+
+void mbTogglePopover(void) { onMain(^{ [bar togglePopover]; }); }
+void mbHidePopover(void) { onMain(^{ [bar hidePopover]; }); }
+
+void mbSetPopoverHeight(int height) {
+	onMain(^{
+		NSRect f = bar.panel.frame;
+		f.origin.y += f.size.height - height;
+		f.size.height = height;
+		[bar.panel setFrame:f display:YES];
+	});
+}
+
+int mbWindowVisible(void) {
+	__block int v = 0;
+	onMainWait(^{ v = bar.window.visible || bar.window.miniaturized; });
+	return v;
+}
+int mbPopoverVisible(void) {
+	__block int v = 0;
+	onMainWait(^{ v = bar.panel.visible; });
+	return v;
+}
+int mbInDock(void) {
+	__block int v = 0;
+	onMainWait(^{ v = NSApp.activationPolicy == NSApplicationActivationPolicyRegular; });
+	return v;
+}
+
+// mbSnapshot saves what the icon, the popover and the window show, without
+// the screen recording permission.
+static void savePNG(NSBitmapImageRep *r, NSString *path) {
+	[[r representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+void mbSnapshot(const char *prefix) {
+	NSString *p = @(prefix);
+	onMain(^{
+		NSView *b = bar.item.button;
+		NSBitmapImageRep *r = [b bitmapImageRepForCachingDisplayInRect:b.bounds];
+		[b cacheDisplayInRect:b.bounds toBitmapImageRep:r];
+		savePNG(r, [p stringByAppendingString:@"-icon.png"]);
+		for (NSArray *a in @[@[bar.web, @"-popover.png"], @[findWebView(bar.window.contentView), @"-window.png"]]) {
+			if (![[a[0] window] isVisible]) continue;
+			[(WKWebView *)a[0] takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *i, NSError *e) {
+				if (i) savePNG([NSBitmapImageRep imageRepWithData:i.TIFFRepresentation], [p stringByAppendingString:a[1]]);
+			}];
+		}
+	});
+}
+
+void mbClickIcon(void) { onMain(^{ [bar.item.button performClick:nil]; }); }
