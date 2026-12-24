@@ -73,14 +73,14 @@ test.describe('J11 software a power cut stopped', () => {
     await expect.poll(() => stack.log()).toContain('notification: OrbStack stopped on office');
     await win.press('Start again');
     await win.openTab('Extensions');
-    await expect(win.row('OrbStack')).toContainText('Check fails');
     await expect(win.main().getByText('the container engine did not start')).toBeVisible();
-    await expect(win.button('Install again, OrbStack')).toBeEnabled();
+    await expect(win.row('OrbStack')).toContainText('Stopped');
+    await expect(win.button('Start again, OrbStack')).toBeEnabled();
     await shot('5-start-failed');
     // It is still so once the Mac has reported again, which it does every 5 s.
     await win.page.waitForTimeout(12_000);
     await shot('6-after-the-next-report');
-    await expect(win.row('OrbStack')).toContainText('Check fails', { timeout: 1000 });
+    await expect(win.row('OrbStack')).toContainText('Stopped', { timeout: 1000 });
     await expect(win.main().getByText('the container engine did not start')).toBeVisible({ timeout: 1000 });
     expect(stillStopped(stack)).toEqual(['orbstack']);
   });

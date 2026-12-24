@@ -370,7 +370,7 @@ describe('where the window goes', () => {
     const w = win(state({ macs: [] }));
     await click('Add a Mac');
     await click('Cancel');
-    has('No Macs yet');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('No Macs yet');
     const fresh = win(state({ macs: [], show: { id: 1, view: 'setup' } }));
     expect(within(fresh.container).queryByRole('button', { name: 'Cancel' })).toBeNull();
     w.unmount();

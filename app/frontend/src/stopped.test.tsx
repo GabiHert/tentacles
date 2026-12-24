@@ -17,7 +17,8 @@ const button = (name: string) => screen.queryByRole('button', { name }) as HTMLB
 
 describe('software the guard stopped', () => {
   it('says so on the Extensions tab, and starts it again', async () => {
-    const w = win(one({ extensions: software('stopped') }), { tab: 'extensions' }, { checkExtensions: never });
+    let answer = () => {};
+    const w = win(one({ extensions: software('stopped') }), { tab: 'extensions' }, { checkExtensions: () => new Promise((done) => { answer = () => done({}); }) });
     has('Stopped');
     expect(w.sent('checkExtensions')).toEqual([]);
     await click('Start again, OrbStack');
@@ -27,8 +28,10 @@ describe('software the guard stopped', () => {
     await w.update(one({ extensions: software('checking') }));
     has('Starting');
     lacks('Checking');
-    await w.update(one({ extensions: software('fails', 'ok', 'no daemon') }));
-    has('Check fails');
+    // It did not start: the row says why, and offers it again.
+    await w.update(one({ extensions: software('stopped', 'ok', 'no daemon') }));
+    await act(async () => answer());
+    has('Stopped');
     has('no daemon');
     lacks('Starting');
   });

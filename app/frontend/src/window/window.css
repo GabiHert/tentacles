@@ -58,7 +58,7 @@
 .job-head > div > div { color: var(--mute); font-size: 13px; }
 .job-head > div > div span { font-weight: 600; }
 .nothing { padding: 28px 18px; text-align: center; }
-.nothing h2 { margin-bottom: 4px; font: 600 18px/1.45 var(--head); }
+.nothing :is(h1, h2) { margin-bottom: 4px; font: 600 18px/1.45 var(--head); }
 .nothing p { color: var(--mute); }
 
 .jobs-table { max-height: 360px; overflow: auto; }

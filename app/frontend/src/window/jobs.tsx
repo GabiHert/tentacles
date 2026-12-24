@@ -27,10 +27,12 @@ function took(job: Job, now: string): string {
   return end && job.started ? duration(secondsBetween(job.started, end)) : '';
 }
 
-export function Nothing({ title, text }: { title: string; text: string }) {
+/** `page` when it is all the page has, so its title is the page's. */
+export function Nothing({ title, text, page }: { title: string; text: string; page?: boolean }) {
+  const Title = page ? 'h1' : 'h2';
   return (
     <section className="card nothing">
-      <h2>{title}</h2>
+      <Title>{title}</Title>
       <p>{text}</p>
     </section>
   );

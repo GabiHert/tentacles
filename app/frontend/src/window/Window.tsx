@@ -178,7 +178,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
         {view === 'claude' && <ClaudePage state={state} actions={claude} />}
         {view === 'mac' && !mac && (
           <div className="no-macs">
-            <Nothing title="No Macs yet" text="Borrow a Mac and send it your heavy jobs. It works only while its lid is closed and its charger is connected." />
+            <Nothing page title="No Macs yet" text="Borrow a Mac and send it your heavy jobs. It works only while its lid is closed and its charger is connected." />
           </div>
         )}
         {view === 'mac' && mac && l && (

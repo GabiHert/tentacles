@@ -161,20 +161,29 @@ func TestCheckStartsStoppedSoftware(t *testing.T) {
 	r.wantNotes(1)
 }
 
-func TestAStartThatFailsKeepsItsLogUntilTheNextReport(t *testing.T) {
+// It stays "stopped", which is what offers to start it, and says why it did not.
+func TestAStartThatFailsKeepsItsLog(t *testing.T) {
 	r := orbOffice(t, func(x *fakemac.Mac) {
 		x.Report.Stopped = []string{"orbstack"}
 		x.Software = map[string]string{"orbstack": "OrbStack did not start"}
 	})
 	r.orb("stopped")
 	r.must("checkExtensions", m{"mac": "office", "name": "orbstack"}, nil)
-	got := software(find(r.s.State(), "office"), "orbstack")
-	if got.State != "fails" || !strings.Contains(got.Log, "OrbStack did not start") {
-		t.Errorf("%+v", got)
+	for range 3 {
+		if got := software(find(r.s.State(), "office"), "orbstack"); got.State != "stopped" || !strings.Contains(got.Log, "OrbStack did not start") {
+			t.Errorf("%+v", got)
+		}
+		r.again()
 	}
-	r.advance(time.Minute) // the next poll
-	r.orb("stopped")
 	r.wantNotes(1)
+	// It ran in the meantime, so that log is about another time.
+	r.set("office", func(x *fakemac.Mac) { x.Report.Stopped = nil })
+	r.again()
+	r.set("office", func(x *fakemac.Mac) { x.Report.Stopped = []string{"orbstack"} })
+	r.again()
+	if got := r.orb("stopped"); got.Log != "" {
+		t.Errorf("an old log: %q", got.Log)
+	}
 }
 
 // A report that could not tell changes nothing.

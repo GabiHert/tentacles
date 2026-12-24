@@ -127,6 +127,9 @@ func (s *Service) extensionsOf(m *machine) []Extension {
 		// Only where jobs run: a stopped Mac has all of it stopped by design.
 		case installed && check != "checking" && takesJobs(m.last.Mode) && slices.Contains(m.stopped, e.Name):
 			e.State = "stopped"
+			if check == "fails" { // why it did not start
+				e.Log = m.logs[e.Name]
+			}
 		case check == "fails":
 			// A failed install leaves it out of the report, and still shows.
 			e.State, e.Log = check, m.logs[e.Name]

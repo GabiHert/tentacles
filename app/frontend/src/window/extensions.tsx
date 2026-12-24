@@ -51,7 +51,7 @@ export function Extensions({ mac, now, install, create, toast, starts }: Props) 
         const starting = starts.starting(mac, e);
         const h = starting ? { label: 'Starting', color: 'c-mute', action: 'Start again', busy: true } : how[e.state];
         const act = () => (h.action === 'Check now' ? void check(e.name) : h.action === 'Start again' ? starts.start(mac, [e.name]) : install(e.name));
-        const log = e.state === 'installing' ? e.log || `Installing ${e.title}` : e.state === 'fails' ? e.log : '';
+        const log = e.state === 'installing' ? e.log || `Installing ${e.title}` : e.state === 'fails' || (e.state === 'stopped' && !starting) ? e.log : '';
         return (
           <section className="card ext" key={e.name}>
             <div className="ext-row">

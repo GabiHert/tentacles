@@ -313,6 +313,12 @@ func (s *Service) heard(m *machine, r *report.Report, projects map[string]string
 				stopped = append(stopped, name)
 			}
 		}
+		for _, name := range stopped {
+			// It ran until now, so a check that failed before says nothing.
+			if !slices.Contains(m.stopped, name) && m.checks[name] == "fails" {
+				delete(m.checks, name)
+			}
+		}
 		m.installed, m.stopped = r.Extensions, stopped
 		last.Jobs = jobsOf(r.Jobs, projects)
 		last.Mode, last.MaintenanceUntil = "unprotected", nil

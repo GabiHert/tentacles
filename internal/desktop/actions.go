@@ -511,9 +511,8 @@ func (s *Service) checkExtensions(in struct{ Mac, Name string }) error {
 		for _, c := range checks {
 			m.checks[c.Name] = map[bool]string{true: "ok", false: "fails"}[c.OK]
 			m.logs[c.Name] = c.Log
-			// A check starts what it needs: the next report says what runs.
-			m.forgetStopped(c.Name)
-			if c.OK {
+			if c.OK { // the check started what it needs
+				m.forgetStopped(c.Name)
 				delete(s.sent, stoppedID(m.alias, c.Name))
 			}
 		}
