@@ -141,18 +141,16 @@ func macNews(old, m Mac, since time.Time) []Notification {
 		to.View, to.Mac = "mac", m.Alias
 		out = append(out, Notification{ID: m.Alias + "/" + id, Title: title, Body: body, Button: button, Payload: payload(to)})
 	}
+	var cut []Job // interrupted since the last look
 	for _, j := range m.Jobs {
 		was := slices.IndexFunc(old.Jobs, func(o Job) bool { return o.Name == j.Name })
 		if pending(j.State) || was >= 0 && !pending(old.Jobs[was].State) {
 			continue
 		}
 		// An interruption may have no known end, and then no length.
-		took, after := "", ""
+		took := ""
 		if j.Ended != nil {
 			took = duration(j.Ended.Sub(j.Started))
-			after = " after " + took + " of " + j.Command
-		} else {
-			after = " while " + j.Command + " was running"
 		}
 		output := Show{Tab: "jobs", Job: j.Name}
 		switch j.State {
@@ -165,20 +163,39 @@ func macNews(old, m Mac, since time.Time) []Notification {
 		case "failed":
 			note(j.Name, "Job failed on "+m.Alias, fmt.Sprintf("%s in %s, exit code %d", j.Command, j.Project, j.ExitCode), "Output", output)
 		case "interrupted":
-			body := "It stopped" + after
-			switch j.Cause {
-			case "lid":
-				body = "Its lid was opened" + after
-			case "charger":
-				body = "Its charger was unplugged" + after
+			if !slices.ContainsFunc(old.Jobs, func(o Job) bool { return sameStop(o, j) }) {
+				cut = append(cut, j)
 			}
-			note(j.Name, m.Alias+" stopped, and so did your job", body, "Details", Show{Tab: "overview"})
 		}
 	}
-	if old.Mode != "working" && m.Mode == "working" && len(old.Jobs) > 0 && len(m.Jobs) > 0 {
-		// The newest job, already known as interrupted.
-		if j := m.Jobs[0]; j.State == "interrupted" && old.Jobs[0].Name == j.Name && old.Jobs[0].State == "interrupted" &&
-			last(j).After(since) {
+	// One stop is said once, however many jobs it took.
+	if len(cut) > 0 {
+		j := cut[0]
+		what, after := "It stopped", ""
+		switch j.Cause {
+		case "lid":
+			what = "Its lid was opened"
+		case "charger":
+			what = "Its charger was unplugged"
+		}
+		switch {
+		case len(cut) > 1 && j.Cause == "":
+			after = fmt.Sprintf(" with %d jobs running", len(cut))
+		case len(cut) > 1:
+			after = fmt.Sprintf(" and %d jobs stopped", len(cut))
+		case j.Ended != nil:
+			after = " after " + duration(j.Ended.Sub(j.Started)) + " of " + j.Command
+		default:
+			after = " while " + j.Command + " was running"
+		}
+		note(j.Name, m.Alias+" stopped, and so did your job", what+after, "Details", Show{Tab: "overview"})
+	}
+	if old.Mode != "working" && m.Mode == "working" {
+		// The newest interrupted job, already known as such. Others may be newer.
+		i := slices.IndexFunc(m.Jobs, func(j Job) bool { return j.State == "interrupted" })
+		if i >= 0 && last(m.Jobs[i]).After(since) &&
+			slices.ContainsFunc(old.Jobs, func(o Job) bool { return o.Name == m.Jobs[i].Name && o.State == "interrupted" }) {
+			j := m.Jobs[i]
 			note(j.Name+"/again", m.Alias+" is working again", "You can run "+j.Command+" once more", "Run again",
 				Show{Tab: "jobs", Job: j.Name, Dialog: "newjob"})
 		}
@@ -189,6 +206,13 @@ func macNews(old, m Mac, since time.Time) []Notification {
 			Show{Tab: "overview", Dialog: "repair"})
 	}
 	return out
+}
+
+// sameStop says whether two interrupted jobs were stopped together, the second
+// one only written down later.
+func sameStop(told, j Job) bool {
+	return told.State == "interrupted" && told.Name != j.Name && told.Cause == j.Cause &&
+		told.Ended != nil && j.Ended != nil && told.Ended.Sub(*j.Ended).Abs() < time.Minute
 }
 
 func payload(s Show) string {
