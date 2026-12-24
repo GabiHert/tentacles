@@ -24,8 +24,8 @@ test.describe('J2 jobs', () => {
     await expect.poll(async () => (await win.output().innerText()).split('\n').length, { timeout: 15_000 }).toBeGreaterThan(early + 1);
     await shot('2-output-growing');
 
-    // A second job is not offered while this one runs.
-    await expect(win.button('New job')).toBeDisabled();
+    // Another job may be sent while this one runs.
+    await expect(win.button('New job')).toBeEnabled();
 
     await expect(win.text(/^my-project, Succeeded in/)).toBeVisible({ timeout: 30_000 });
     await expect(win.output()).toContainText('6 tests passed');
@@ -43,7 +43,7 @@ test.describe('J2 jobs', () => {
     await shot('5-files-back');
   });
 
-  test('a job that starts while the dialog is open refuses the second one', async ({ win, stack, shot }) => {
+  test('a job that starts while the dialog is open does not refuse the second one', async ({ win, stack, shot }) => {
     stack.jobsTake(120);
     await win.open();
     await win.press('New job');
@@ -53,11 +53,10 @@ test.describe('J2 jobs', () => {
     const first = await stack.call('startJob', { mac: 'office', folder: project, command: 'npm run build' });
     expect(first.status).toBe(200);
     await win.answer('Start job');
-    await expect(win.dialog().getByRole('alert')).toHaveText('A job is already running on office.');
-    await shot('6-second-refused');
-    await win.answer('Cancel');
+    await expect(win.says('Job started on office')).toBeVisible();
     await expect(win.dialog()).toHaveCount(0);
-    expect(stack.fakeMac('office-mac.local').report.jobs.filter((j: { state: string }) => j.state === 'running')).toHaveLength(1);
+    await shot('6-second-job');
+    expect(stack.fakeMac('office-mac.local').report.jobs.filter((j: { state: string }) => j.state === 'running')).toHaveLength(2);
   });
 
   test('a failing job shows its exit code', async ({ win, stack, shot }) => {

@@ -95,7 +95,7 @@ test.describe('J8 every screen', () => {
         await win.openTab('Extensions');
         await expect(win.row('OrbStack')).toContainText('Works');
         await check('office extensions');
-        await win.press('Install Disk limit');
+        await win.press('Install, Disk limit');
         await dialog('password');
         await win.press('Create');
         await dialog('create extension');
@@ -138,7 +138,7 @@ test.describe('J8 every screen', () => {
         await win.open();
         await win.claudePage();
         await check('claude');
-        await win.press('Connect Claude Desktop');
+        await win.press('Connect, Claude Desktop');
         await check('dialog connect');
         await win.answer('Connect');
         await expect(win.button('Restart Claude')).toBeVisible();
@@ -146,7 +146,7 @@ test.describe('J8 every screen', () => {
         await win.press('Show configuration');
         await check('dialog configuration');
         await win.answer('Close');
-        await win.press('Sign in on office');
+        await win.press('Sign in, office');
         await check('dialog sign in');
         await win.answer('Cancel');
 

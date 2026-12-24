@@ -32,7 +32,7 @@ async function seeStopped(win: WindowScreen, p: PopoverScreen) {
 const places: [string, (win: WindowScreen, p: PopoverScreen) => Promise<void>][] = [
   ['the popover', (_win, p) => p.press('Start again')],
   ['Overview', (win) => win.press('Start again')],
-  ['Extensions', (win) => win.press('Start OrbStack again')],
+  ['Extensions', (win) => win.press('Start again, OrbStack')],
 ];
 
 test.describe('J11 software a power cut stopped', () => {
@@ -46,7 +46,7 @@ test.describe('J11 software a power cut stopped', () => {
 
       await win.openTab('Extensions');
       await expect(win.row('OrbStack')).toContainText('Stopped');
-      await expect(win.button('Start OrbStack again')).toBeEnabled();
+      await expect(win.button('Start again, OrbStack')).toBeEnabled();
       await shot(`${i}-3-extensions`);
       // A check would start it: opening the tab asks for none.
       await page.waitForTimeout(3000);
@@ -75,8 +75,13 @@ test.describe('J11 software a power cut stopped', () => {
     await win.openTab('Extensions');
     await expect(win.row('OrbStack')).toContainText('Check fails');
     await expect(win.main().getByText('the container engine did not start')).toBeVisible();
-    await expect(win.button('Install OrbStack again')).toBeEnabled();
+    await expect(win.button('Install again, OrbStack')).toBeEnabled();
     await shot('5-start-failed');
+    // It is still so once the Mac has reported again, which it does every 5 s.
+    await win.page.waitForTimeout(12_000);
+    await shot('6-after-the-next-report');
+    await expect(win.row('OrbStack')).toContainText('Check fails', { timeout: 1000 });
+    await expect(win.main().getByText('the container engine did not start')).toBeVisible({ timeout: 1000 });
     expect(stillStopped(stack)).toEqual(['orbstack']);
   });
 
@@ -87,7 +92,7 @@ test.describe('J11 software a power cut stopped', () => {
     await guard.check(p.page, 'popover, stopped software');
     await guard.check(page, 'overview, stopped software');
     await win.openTab('Extensions');
-    await expect(win.button('Start OrbStack again')).toBeVisible();
+    await expect(win.button('Start again, OrbStack')).toBeVisible();
     await guard.check(page, 'extensions, stopped software');
     await page.setViewportSize({ width: 820, height: 560 });
     await guard.check(page, 'extensions, stopped software');

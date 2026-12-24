@@ -16,7 +16,7 @@ export class Stack {
   static async start(): Promise<Stack> {
     const home = mkdtempSync(join(tmpdir(), 'tentacles-e2e-home-'));
     const server = spawn(process.env.TENTACLES_DEVSERVER!, ['-port', '0', '-dist', dist], {
-      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, TENTACLES_HOME: home, TMPDIR: tmpdir() },
+      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, TENTACLES_HOME: home, TMPDIR: tmpdir(), TENTACLES_FAKEMAC_RECORD: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let said = '';
@@ -34,7 +34,22 @@ export class Stack {
       server.stderr!.on('data', listen);
       server.on('exit', (code) => failed(new Error(`the dev server ended with ${code}: ${said}`)));
     });
-    return new Stack(home, url, server, () => said);
+    const stack = new Stack(home, url, server, () => said);
+    await stack.clearQueue();
+    return stack;
+  }
+
+  /**
+   * The seeded office is full: two jobs run and one waits. The journeys start
+   * from an idle Mac and send the jobs they need.
+   */
+  private async clearQueue() {
+    this.changeMac('office-mac.local', (m) => {
+      m.report.jobs = m.report.jobs.filter((j: { state: string }) => !['running', 'paused', 'waiting'].includes(j.state));
+      delete m.live;
+    });
+    // Answers once a report asked for after this has arrived.
+    await this.call('refresh', { mac: 'office' });
   }
 
   async stop() {
