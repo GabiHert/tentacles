@@ -11,7 +11,7 @@ import { WindowScreen } from './catalog/window';
 const dist = process.env.TENTACLES_DIST ?? resolve(import.meta.dirname, '../dist');
 
 export class Stack {
-  private constructor(readonly home: string, readonly url: string, private server: ChildProcess) {}
+  private constructor(readonly home: string, readonly url: string, private server: ChildProcess, readonly log: () => string) {}
 
   static async start(): Promise<Stack> {
     const home = mkdtempSync(join(tmpdir(), 'tentacles-e2e-home-'));
@@ -34,7 +34,7 @@ export class Stack {
       server.stderr!.on('data', listen);
       server.on('exit', (code) => failed(new Error(`the dev server ended with ${code}: ${said}`)));
     });
-    return new Stack(home, url, server);
+    return new Stack(home, url, server, () => said);
   }
 
   async stop() {

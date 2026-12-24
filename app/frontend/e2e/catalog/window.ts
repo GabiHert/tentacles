@@ -16,6 +16,8 @@ export class WindowScreen {
   /** A Mac in the side bar; its name ends with the mode. */
   mac = (name: string) => this.nav().getByRole('button', { name: new RegExp(`^${name} `) });
   pickMac = (name: string) => this.mac(name).click();
+  /** The title of the page; a Mac's name is also a group title in its Settings. */
+  title = (name: string) => this.page.getByRole('heading', { name, exact: true, level: 1 });
   heading = (name: string) => this.page.getByRole('heading', { name, exact: true });
   tab = (name: 'Overview' | 'Jobs' | 'Extensions' | 'Settings') => this.main().getByRole('button', { name, exact: true });
   openTab = (name: 'Overview' | 'Jobs' | 'Extensions' | 'Settings') => this.tab(name).click();
@@ -43,6 +45,8 @@ export class WindowScreen {
   /** The finished or running job on screen. */
   output = () => this.page.getByRole('log');
   jobRow = (command: string) => this.main().getByRole('row').filter({ hasText: command });
+  /** The button of a job in the table; pressed for the job on screen. */
+  picks = (command: string) => this.jobRow(command).getByRole('button', { name: command, exact: true });
 
   row = (title: string): Locator =>
     this.main()

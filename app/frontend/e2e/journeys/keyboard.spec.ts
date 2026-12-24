@@ -8,6 +8,8 @@ test.describe('J7 keyboard only', () => {
     // Nothing is focused on opening.
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 
+    // Disabled, and out of the Tab order, until the Mac has answered.
+    await expect(win.button('New job')).toBeEnabled();
     await win.tabTo(win.button('New job'));
     await shot('1-focus-on-new-job');
     await page.keyboard.press('Enter');
