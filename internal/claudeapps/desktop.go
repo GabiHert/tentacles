@@ -192,9 +192,20 @@ func OtherConfig(command string) string {
 		",\n      \"args\": [\"mcp\"]\n    }\n  }\n}"
 }
 
+// readSettled is os.ReadFile, but a blank file may be one caught while it is
+// being saved in place: it counts as blank only if it stays so.
+func readSettled(path string) ([]byte, error) {
+	text, err := os.ReadFile(path)
+	for try := 0; try < 3 && err == nil && len(bytes.TrimSpace(text)) == 0; try++ {
+		time.Sleep(200 * time.Millisecond)
+		text, err = os.ReadFile(path)
+	}
+	return text, err
+}
+
 // load reads the configuration. An absent or empty file counts as {}.
 func (a *Apps) load() (text []byte, root, servers object, err error) {
-	text, err = os.ReadFile(a.ConfigPath())
+	text, err = readSettled(a.ConfigPath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil, nil
 	}
@@ -230,7 +241,10 @@ func (a *Apps) entry() (server, bool, error) {
 // change edits mcpServers and writes the file only if its content differs.
 // Claude writes the same file, so a change of its own starts us over.
 func (a *Apps) change(edit func(servers *object) error) error {
-	for range 5 {
+	for try := range 5 {
+		if try > 0 {
+			time.Sleep(100 * time.Millisecond) // let the writer finish
+		}
 		if err := a.changeOnce(edit); !errors.Is(err, errChanged) {
 			return err
 		}
@@ -274,7 +288,7 @@ func replaceFile(path string, old, next []byte) (err error) {
 	switch {
 	case err == nil:
 		mode = fi.Mode().Perm()
-		if len(old) > 0 {
+		if old != nil { // a blank file is copied too
 			copied, err2 := backup(path, old, mode)
 			if err2 != nil {
 				return err2

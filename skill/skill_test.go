@@ -59,11 +59,19 @@ func TestRemoveLeavesALinkedFolder(t *testing.T) {
 		if err := Remove(filepath.Join(dir, "SKILL.md"), []byte("ours")); err != nil {
 			t.Fatal(err)
 		}
-		if fi, err := os.Lstat(dir); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-			t.Fatal("the link to the folder is gone")
-		}
+		fi, err := os.Lstat(dir)
 		if kept {
+			// A file of the person's is set aside, and the link stays.
+			if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				t.Fatal("the link to the folder is gone")
+			}
 			is(t, filepath.Join(repo, "SKILL.md.bak"), body)
+		} else {
+			// Ours, in a linked folder: only the link goes.
+			if err == nil {
+				t.Error("the link is still there")
+			}
+			is(t, filepath.Join(repo, "SKILL.md"), body)
 		}
 	}
 }

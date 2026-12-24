@@ -41,7 +41,13 @@ func Install(path string, body []byte) error {
 
 // Remove takes the skill away. Only a file that is body is deleted: any other
 // is renamed to a .bak name. The folder goes only if it is a real, empty one.
+// Where the folder is a link to one that holds body, only the link goes: the
+// file is in a folder of the person's.
 func Remove(path string, body []byte) error {
+	dir := filepath.Dir(path)
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&fs.ModeSymlink != 0 && holds(path, body) {
+		return os.Remove(dir)
+	}
 	_, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -56,7 +62,6 @@ func Remove(path string, body []byte) error {
 			return err
 		}
 	}
-	dir := filepath.Dir(path)
 	if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
 		_ = os.Remove(dir) // fails, rightly, when not empty
 	}

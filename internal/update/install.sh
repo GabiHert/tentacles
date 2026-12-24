@@ -130,8 +130,11 @@ if wait_until "$launch_wait" running && sleep "$settle" && running; then
   exit 0
 fi
 rm -rf "${staged:?}"
+# Undoing moves the app away before the old one comes back, so the same rule holds.
+trap '' TERM HUP INT
 put_back "$dest" "$staged" || restore_failed
 put_back "$old" "$dest" || restore_failed
+trap - TERM HUP INT
 rm -rf "${staged:?}"
 log "the new $name did not start within $launch_wait seconds; restored the previous version"
 reopen

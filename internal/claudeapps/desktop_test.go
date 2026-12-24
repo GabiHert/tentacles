@@ -183,8 +183,13 @@ func TestConnectWithoutAFile(t *testing.T) {
 			if a.State() != "on" {
 				t.Fatalf("state = %s\n%s", a.State(), read(t, a.ConfigPath()))
 			}
-			if len(backups(t, a)) != 0 {
-				t.Error("backed up nothing")
+			// There is a copy of whatever file there was, blank or not.
+			want := 0
+			if body != nil {
+				want = 1
+			}
+			if n := len(backups(t, a)); n != want {
+				t.Errorf("%d backups, want %d", n, want)
 			}
 		})
 	}
