@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,8 +13,10 @@ import (
 )
 
 const (
-	apiBase  = "https://api.github.com"
-	sumsName = "SHA256SUMS"
+	apiBase = "https://api.github.com"
+	// SHA256SUMS lists only the command: the installers already out there check
+	// the whole of it. The app's zip has a list of its own.
+	sumsName = "Tentacles-SHA256SUMS"
 )
 
 // Release is the newest published release.
@@ -24,7 +27,7 @@ type Release struct {
 	Date  time.Time
 	URL   string // the release page
 	Asset Asset  // the zip for this Mac
-	Sums  Asset  // SHA256SUMS
+	Sums  Asset  // Tentacles-SHA256SUMS
 }
 
 // Asset is one file attached to a release.
@@ -45,11 +48,24 @@ type GitHub struct {
 }
 
 func newGitHub(repo string) *GitHub {
-	g := &GitHub{Repo: repo, BaseURL: apiBase, Client: &http.Client{}, AssetSuffixes: assetSuffixes()}
+	g := &GitHub{Repo: repo, BaseURL: apiBase, Client: &http.Client{CheckRedirect: httpsOnly}, AssetSuffixes: assetSuffixes()}
 	if v := os.Getenv("UPDATER_REPO"); v != "" {
 		g.Repo = v
 	}
 	return g
+}
+
+// httpsOnly follows redirects to any host, as GitHub serves files from one, but
+// never off TLS: an ad hoc signature and a sum that came the same way prove
+// nothing about where they are from.
+func httpsOnly(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("refused a redirect to %s", req.URL.Scheme)
+	}
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	return nil
 }
 
 // Latest returns the newest published release that has a zip for this Mac and a SHA256SUMS.

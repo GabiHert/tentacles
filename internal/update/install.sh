@@ -4,7 +4,8 @@
 # The executable is the name in Contents/MacOS; it is the app's name if not given.
 # It copies the new app beside the installed one, deletes the new app it was given, swaps the two
 # with renames, and keeps the old copy until the new one is running. Every failure leaves an app at
-# <installed-app> that opens.
+# <installed-app> that opens. TERM, HUP and INT wait while the app is between the renames. A power
+# cut there cannot be helped: <installed-app>.old is what was installed, to be renamed back.
 # Environment (all optional): UPDATER_OPEN, UPDATER_MV, UPDATER_QUIT_WAIT (seconds, default 60),
 # UPDATER_LAUNCH_WAIT (default 20), UPDATER_LAUNCH_SETTLE (default 2).
 set -u
@@ -101,7 +102,10 @@ fi
 # The copy beside the installed app is the only one needed from here on.
 rm -rf "${new:?}"
 log "moving $dest to $old"
+# From here until the second rename, or its rollback, there may be no app at $dest.
+trap '' TERM HUP INT
 if ! "$mv_cmd" "${dest:?}" "${old:?}"; then
+  trap - TERM HUP INT
   rm -rf "${staged:?}"
   log "rename failed; nothing changed"
   reopen
@@ -110,11 +114,13 @@ fi
 log "moving $staged to $dest"
 if ! "$mv_cmd" "${staged:?}" "${dest:?}"; then
   put_back "$old" "$dest" || restore_failed
+  trap - TERM HUP INT
   rm -rf "${staged:?}"
   log "rename failed; restored $dest"
   reopen
   exit 1
 fi
+trap - TERM HUP INT
 log "opening $dest"
 before=" $(matching_pids)"
 "$open_cmd" "$dest"

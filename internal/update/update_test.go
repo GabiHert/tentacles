@@ -153,7 +153,7 @@ func releaseServer(t *testing.T, zip []byte, sum string) *httptest.Server {
 		switch r.URL.Path {
 		case "/repos/owner/demo/releases/latest":
 			fmt.Fprintf(w, `{"tag_name":"v1.1.0","name":"Demo 1.1","body":"notes","html_url":"https://x","published_at":"2026-11-05T10:00:00Z",
-				"assets":[{"id":1,"name":"Demo-v1.1.0-darwin-amd64.zip","size":1},{"id":2,"name":%q,"size":%d},{"id":3,"name":"SHA256SUMS","size":100}]}`, zipName, len(zip))
+				"assets":[{"id":1,"name":"Demo-v1.1.0-darwin-amd64.zip","size":1},{"id":2,"name":%q,"size":%d},{"id":4,"name":"SHA256SUMS","size":100},{"id":3,"name":"Tentacles-SHA256SUMS","size":100}]}`, zipName, len(zip))
 		case "/repos/owner/demo/releases/assets/2":
 			if r.Header.Get("Accept") != "application/octet-stream" {
 				http.Error(w, "accept", http.StatusBadRequest)
@@ -300,7 +300,7 @@ func TestFetchRefusesABadDownload(t *testing.T) {
 		signer    *fakeSigner
 		want      string
 	}{
-		{"checksum", strings.Repeat("0", 64), &fakeSigner{info: map[string]SigInfo{"installed": adhoc, "unpacked": adhoc}}, "does not match SHA256SUMS"},
+		{"checksum", strings.Repeat("0", 64), &fakeSigner{info: map[string]SigInfo{"installed": adhoc, "unpacked": adhoc}}, "does not match Tentacles-SHA256SUMS"},
 		{"signature", sumOf(zip), &fakeSigner{info: map[string]SigInfo{"installed": team, "unpacked": adhoc}}, "signature check"},
 	}
 	for _, c := range cases {
