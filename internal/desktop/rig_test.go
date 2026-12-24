@@ -337,6 +337,8 @@ type fakeClaude struct {
 	err           error
 	skill         string
 	restarts      int
+	codeErr       error
+	connects      int // of Claude Code
 }
 
 func (f *fakeClaude) lock() func()      { f.mu.Lock(); return f.mu.Unlock }
@@ -363,6 +365,10 @@ func (f *fakeClaude) Test(context.Context) (int, error) {
 func (f *fakeClaude) ConfigPath() string { return "/tmp/claude_desktop_config.json" }
 func (f *fakeClaude) ConnectCode(s []byte) error {
 	defer f.lock()()
+	f.connects++
+	if f.codeErr != nil {
+		return f.codeErr
+	}
 	f.skill, f.code = string(s), "on"
 	return nil
 }

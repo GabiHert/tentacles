@@ -326,7 +326,20 @@ func (s *Service) prepare(r *setupRun) error {
 	if err != nil {
 		return err
 	}
+	s.connectClaudeCode()
 	return s.put(r, func(v *Setup) { v.Step = "software" })
+}
+
+// connectClaudeCode gives Claude Code its skill, as "tentacles setup" does, so
+// that it can send jobs to the Mac just added. The Mac is ready either way.
+func (s *Service) connectClaudeCode() {
+	if s.d.Claude == nil || s.d.Claude.CodeState() != "off" {
+		return
+	}
+	if err := s.d.Claude.ConnectCode(s.d.Skill); err != nil {
+		s.d.Log("connect Claude Code: %v", err)
+	}
+	s.refreshClaude()
 }
 
 func (s *Service) setupInstall(in struct{ Extensions []string }) error {

@@ -209,6 +209,45 @@ func TestSetupPasswordExpires(t *testing.T) {
 	}
 }
 
+// The last step says that Claude Code on this Mac can send jobs there.
+func TestSetupConnectsClaudeCode(t *testing.T) {
+	for _, c := range []struct {
+		name, before, after string
+		err                 error
+		connects            int
+	}{
+		{"off", "off", "on", nil, 1},
+		{"not installed", "missing", "missing", nil, 0},
+		{"already on", "on", "on", nil, 0},
+		{"it fails", "off", "off", errBroken, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			r.claude.code, r.claude.codeErr = c.before, c.err
+			r.w.Add("new-mac.local", fresh())
+			s := r.start()
+			r.must("setupConnect", m{"address": "jobs@new-mac.local", "alias": "studio"}, nil)
+			// A preparation that fails connects nothing.
+			r.wantCode("password", "setupPrepare", m{"password": "wrong"})
+			if r.claude.connects != 0 {
+				t.Error("connected before the Mac was ready")
+			}
+			r.must("setupPrepare", m{"password": password}, nil)
+			if step(s.State()) != "software" || s.State().Claude.Code != c.after || r.claude.connects != c.connects {
+				t.Errorf("%s, code %s, %d calls", step(s.State()), s.State().Claude.Code, r.claude.connects)
+			}
+			if c.after == "on" && c.connects == 1 && r.claude.skill != "skill" {
+				t.Errorf("skill %q", r.claude.skill)
+			}
+			r.do(func() {
+				if logged := strings.Contains(r.logged.String(), "broken"); logged != (c.err != nil) {
+					t.Errorf("log: %s", r.logged.String())
+				}
+			})
+		})
+	}
+}
+
 // A Mac prepared from another one takes no password.
 func TestSetupOfAMacThatOnlyTakesKeys(t *testing.T) {
 	r := newRig(t)
