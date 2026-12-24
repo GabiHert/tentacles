@@ -18,8 +18,7 @@ import (
 const (
 	tentaclesBin = "/usr/local/bin/tentacles"
 	dockerBin    = "/Applications/OrbStack.app/Contents/MacOS/xbin/docker"
-	orbBin       = "/opt/homebrew/bin/orb"
-	claudeBin    = "/opt/homebrew/bin/claude"
+	orbBin       = "/Applications/OrbStack.app/Contents/MacOS/bin/orb"
 	projects     = "/Volumes/Jobs/projetos"
 	jobFilter    = "--filter label=tentacles.job"
 )
@@ -284,12 +283,33 @@ func (r Client) Clean(ctx context.Context) error {
 	return r.show(ctx, fmt.Sprintf("%s container prune -f %s && %s image prune -af", dockerBin, jobFilter, dockerBin))
 }
 
+const (
+	tokenFile = `"$HOME/.config/tentacles/claude-token"`
+	// The official installer and Homebrew use different places.
+	findClaude = `c="$HOME/.local/bin/claude"; [ -x "$c" ] || c=/opt/homebrew/bin/claude; `
+)
+
 func claudeScript(args []string) string {
 	// The login keychain is locked over SSH, so the token comes from a file.
-	return `t="$HOME/.config/tentacles/claude-token"; ` +
-		`[ -r "$t" ] || { echo "falta o token do Claude em $t" >&2; exit 1; }; ` +
-		`cd && CLAUDE_CODE_OAUTH_TOKEN="$(cat "$t")" ` +
-		claudeBin + " -p --output-format json " + quoteAll(args)
+	return findClaude +
+		`[ -x "$c" ] && [ -r ` + tokenFile + ` ] || { echo "falta configurar: tentacles claude-login" >&2; exit 1; }; ` +
+		`cd && CLAUDE_CODE_OAUTH_TOKEN="$(cat ` + tokenFile + `)" "$c" -p --output-format json ` + quoteAll(args)
+}
+
+// ClaudeLogin installs Claude Code there if needed and stores the token,
+// which travels through stdin so it never shows up in a command line.
+func (r Client) ClaudeLogin(ctx context.Context, token string) error {
+	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+		return errors.New("token inválido")
+	}
+	if err := r.show(ctx, findClaude+`[ -x "$c" ] || curl -fsSL https://claude.ai/install.sh | bash`); err != nil {
+		return err
+	}
+	args := append(append([]string{}, sshOptions...), string(r.Host),
+		`umask 077; mkdir -p "$HOME/.config/tentacles" && cat > `+tokenFile)
+	c := exec.CommandContext(ctx, "ssh", args...)
+	c.Stdin, c.Stdout, c.Stderr = strings.NewReader(token), r.Out, r.Err
+	return explain(c.Run())
 }
 
 // Claude runs Claude Code there without a screen and prints its JSON.
@@ -300,6 +320,11 @@ func (r Client) Claude(ctx context.Context, args []string) error {
 // Deploy installs this same binary as the daemon there. sudo asks for the
 // password in this terminal.
 func (r Client) Deploy(ctx context.Context) error {
+	return r.sudo(ctx, "install")
+}
+
+// sudo copies this binary there and runs one of its commands as root.
+func (r Client) sudo(ctx context.Context, cmd string) error {
 	user, _, ok := strings.Cut(string(r.Host), "@")
 	if !ok {
 		return errors.New("o endereço precisa ser usuario@mac")
@@ -309,7 +334,9 @@ func (r Client) Deploy(ctx context.Context) error {
 		return err
 	}
 	const staged = ".cache/tentacles-novo"
-	if _, err := r.read(ctx, "mkdir -p .cache"); err != nil {
+	// Maintenance keeps an older daemon from killing the installation. The
+	// new one starts in maintenance too.
+	if _, err := r.read(ctx, "mkdir -p .cache; [ ! -S /var/run/tentacles.sock ] || "+tentaclesBin+" off"); err != nil {
 		return err
 	}
 	cp := exec.CommandContext(ctx, "scp", append(append([]string{"-q"}, sshOptions...), self, string(r.Host)+":"+staged)...)
@@ -317,7 +344,68 @@ func (r Client) Deploy(ctx context.Context) error {
 	if err := cp.Run(); err != nil {
 		return fmt.Errorf("a cópia do binário falhou: %w", err)
 	}
-	c := exec.CommandContext(ctx, "ssh", "-t", string(r.Host), "sudo ./"+staged+" install --user "+Quote(user))
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return r.interactive(ctx, "ssh", "-t", string(r.Host), "sudo ./"+staged+" "+cmd+" --user "+Quote(user))
+}
+
+func (r Client) interactive(ctx context.Context, name string, args ...string) error {
+	c := exec.CommandContext(ctx, name, args...)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, r.Out, r.Err
 	return explain(c.Run())
+}
+
+// Setup prepares a new Mac from here: SSH key, system and OrbStack.
+func (r Client) Setup(ctx context.Context, diskGB, memoryGB int) error {
+	if memoryGB < 1 {
+		return errors.New("a memória precisa ser de pelo menos 1 GB")
+	}
+	fmt.Fprintln(r.Out, "1/3 Chave SSH")
+	if err := r.ensureKey(ctx); err != nil {
+		return err
+	}
+	fmt.Fprintln(r.Out, "2/3 Sistema (pede a senha do usuário do outro Mac)")
+	if err := r.sudo(ctx, fmt.Sprintf("prepare --disk %d", diskGB)); err != nil {
+		return err
+	}
+	fmt.Fprintln(r.Out, "3/3 Containers")
+	return r.show(ctx, orbScript(memoryGB))
+}
+
+func (r Client) reachable(ctx context.Context) bool {
+	c := r.ssh(ctx, "true")
+	c.Stderr = nil
+	return c.Run() == nil
+}
+
+func (r Client) ensureKey(ctx context.Context) error {
+	if r.reachable(ctx) {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	key := filepath.Join(home, ".ssh", "id_ed25519")
+	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
+		if err := r.interactive(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key); err != nil {
+			return err
+		}
+	}
+	if err := r.interactive(ctx, "ssh-copy-id", "-i", key+".pub", string(r.Host)); err != nil {
+		return errors.New("não consegui entrar: confira se o Login Remoto está ligado e se o usuário e a senha estão certos")
+	}
+	if !r.reachable(ctx) {
+		return fmt.Errorf("a chave foi copiada, mas não entra sozinha; se %s tem senha, rode: ssh-add --apple-use-keychain %s", key, key)
+	}
+	return nil
+}
+
+// orbScript points a new OrbStack at the limited volume before its first
+// start, and leaves an existing configuration alone.
+func orbScript(memoryGB int) string {
+	config := fmt.Sprintf(`{"data_dir": "/Volumes/Jobs/orbstack", "memory_mib": %d, "docker.expose_ports_to_lan": false, "machines.expose_ports_to_lan": false, "setup.use_admin": false}`, memoryGB*1024)
+	return `set -e; umask 077; mkdir -p "$HOME/.orbstack" /Volumes/Jobs/projetos /Volumes/Jobs/orbstack; ` +
+		`f="$HOME/.orbstack/vmconfig.json"; [ -e "$f" ] || printf '%s\n' ` + Quote(config) + ` > "$f"; ` +
+		orbBin + ` start >/dev/null; ` +
+		`grep -q '"/Volumes/Jobs/' "$f" || echo 'aviso: o OrbStack já existia e guarda os dados fora do volume Jobs, sem limite de disco' >&2; ` +
+		dockerBin + ` run --rm hello-world >/dev/null && echo 'um container rodou'`
 }

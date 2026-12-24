@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,5 +102,29 @@ func TestProjectDirRefusesHomeAndAbove(t *testing.T) {
 	}
 	if got, err := (Client{Dir: project + "/"}).projectDir(); err != nil || got != project {
 		t.Fatal(got, err)
+	}
+}
+
+func TestOrbScriptWritesConfigOnce(t *testing.T) {
+	s := orbScript(4)
+	s = s[:strings.Index(s, orbBin)] // stop before OrbStack starts
+	home := t.TempDir()
+	s = strings.ReplaceAll(s, " /Volumes/Jobs/", " "+home+"/")
+	run := func() string {
+		c := exec.Command("/bin/zsh", "-c", s)
+		c.Env = append(os.Environ(), "HOME="+home)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		b, _ := os.ReadFile(filepath.Join(home, ".orbstack", "vmconfig.json"))
+		return string(b)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal([]byte(run()), &cfg); err != nil || cfg["memory_mib"] != 4096.0 || cfg["data_dir"] != "/Volumes/Jobs/orbstack" {
+		t.Fatal(cfg, err)
+	}
+	os.WriteFile(filepath.Join(home, ".orbstack", "vmconfig.json"), []byte("mine"), 0o600)
+	if got := run(); got != "mine" {
+		t.Fatalf("overwrote the config: %s", got)
 	}
 }

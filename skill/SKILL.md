@@ -31,10 +31,14 @@ O que saber:
 - Para mudar algo, libere só o necessário, como `--allowedTools "Bash(brew cleanup:*)"`. Mostre antes ao usuário o que vai mudar e espere o sim.
 - Nunca use `--dangerously-skip-permissions`: o Mac é de outra pessoa.
 
+## Preparar um Mac novo
+
+`tentacles setup <apelido> <usuario@mac.local>` faz tudo, mas pede senhas. Não rode você: dê o comando ao usuário, para ele rodar no Terminal. Antes, no Mac novo, ele precisa criar um usuário administrador só para os jobs e ligar o Login Remoto.
+
 ## Só com o pedido do usuário
 
 - `tentacles on`: com a tampa aberta, fecha a sessão dele lá, com o que não estiver salvo.
 - `tentacles off`: pausa a proteção do dono do Mac por 1 hora.
-- `tentacles cancel`, `clean`, `deploy`, `add`, `use` e `remove`.
+- `tentacles cancel`, `clean`, `setup`, `claude-login`, `deploy`, `add`, `use` e `remove`.
 
 Antes de mandar um projeto que pareça ser da empresa do usuário, pergunte se pode. Não mande segredos: o disco dos jobs pode não ser protegido por senha.

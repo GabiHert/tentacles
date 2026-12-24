@@ -19,11 +19,14 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"golang.org/x/term"
+
 	"tentacles/internal/ctl"
 	"tentacles/internal/daemon"
 	"tentacles/internal/install"
 	"tentacles/internal/macs"
 	"tentacles/internal/mcpserver"
+	"tentacles/internal/prepare"
 	"tentacles/internal/remote"
 )
 
@@ -32,7 +35,9 @@ const usage = `uso: tentacles [-m apelido] <comando>
 Sem -m, o comando vai para o Mac padrão.
 
 Macs emprestados:
-  add <apelido> <usuario@mac>     cadastra um Mac e instala o skill do Claude Code
+  setup <apelido> <usuario@mac>   prepara um Mac novo inteiro e cadastra
+        [--disk 20] [--memory 4]  limites em GB, antes do apelido
+  add <apelido> <usuario@mac>     só cadastra um Mac já preparado
   macs                            lista os Macs e o modo de cada um
   use <apelido>                   escolhe o Mac padrão
   remove <apelido>                tira um Mac da lista
@@ -47,6 +52,7 @@ Jobs:
   clean                           apaga jobs terminados e imagens sem uso
   claude <argumentos>             roda o Claude Code lá e devolve JSON
   version                         mostra a versão instalada
+  claude-login                    instala e autoriza o Claude Code lá
   mcp                             servidor MCP, para o Claude Desktop e outros apps
 
 Vigilância:
@@ -56,6 +62,7 @@ Vigilância:
 
 No Mac emprestado, com sudo:
   install --user <usuário dos jobs>
+  prepare --user <usuário> [--disk 20]
   uninstall
 `
 
@@ -91,7 +98,7 @@ func run(args []string) error {
 			return errors.New("argumento a mais")
 		}
 		return control(alias, cmd)
-	case "run", "jobs", "logs", "cancel", "pull", "clean", "claude", "deploy":
+	case "run", "jobs", "logs", "cancel", "pull", "clean", "claude", "claude-login", "deploy":
 		r, err := findMac(alias)
 		if err != nil {
 			return err
@@ -102,6 +109,8 @@ func run(args []string) error {
 		return fmt.Errorf("-m não vale para %s", cmd)
 	}
 	switch cmd {
+	case "setup":
+		return setup(rest)
 	case "add", "macs", "use", "remove":
 		return manage(cmd, rest)
 	case "version":
@@ -124,6 +133,14 @@ func run(args []string) error {
 		}
 		fmt.Println("instalado, em manutenção por 1 hora")
 		return nil
+	case "prepare":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		name := fs.String("user", "", "usuário dos jobs")
+		disk := fs.Int("disk", 20, "limite de disco dos jobs, em GB")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		return prepare.Run(*name, *disk)
 	case "uninstall":
 		if err := install.Uninstall(); err != nil {
 			return err
@@ -178,6 +195,36 @@ func loadMacs() (*macs.List, error) {
 		return nil, err
 	}
 	return macs.Load(path)
+}
+
+// setup prepares a new Mac and only then adds it to the list.
+func setup(args []string) error {
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	disk := fs.Int("disk", 20, "limite de disco dos jobs, em GB")
+	memory := fs.Int("memory", 4, "limite de memória dos containers, em GB")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return errors.New("uso: tentacles setup [--disk 20] [--memory 4] <apelido> <usuario@mac.local>")
+	}
+	alias, host := fs.Arg(0), fs.Arg(1)
+	l, err := loadMacs()
+	if err != nil {
+		return err
+	}
+	if err := l.Add(alias, host); err != nil { // checks the names first
+		return err
+	}
+	r := remote.Client{Host: remote.Host(host), Out: os.Stdout, Err: os.Stderr}
+	if err := r.Setup(context.Background(), *disk, *memory); err != nil {
+		return err
+	}
+	if err := manage("add", fs.Args()); err != nil {
+		return err
+	}
+	fmt.Printf("\nPronto. Feche a tampa do outro Mac, na tomada, e rode: tentacles -m %s on\n", alias)
+	return nil
 }
 
 // manage changes or shows the list of borrowed Macs.
@@ -294,6 +341,14 @@ func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) 
 		return r.Jobs(ctx)
 	case "clean":
 		return r.Clean(ctx)
+	case "claude-login":
+		fmt.Print("Rode \"claude setup-token\" neste Mac, em outra janela, e cole o token aqui (ele não aparece): ")
+		token, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+		if err != nil {
+			return err
+		}
+		return r.ClaudeLogin(ctx, strings.TrimSpace(string(token)))
 	}
 	if err := r.Deploy(ctx); err != nil {
 		return err
