@@ -9,9 +9,6 @@ void mbHideWindow(void);
 void mbTogglePopover(void);
 void mbHidePopover(void);
 void mbSetPopoverHeight(int height);
-int mbWindowVisible(void);
-int mbPopoverVisible(void);
-int mbInDock(void);
 void mbSnapshot(const char *prefix);
 void mbClickIcon(void);
 

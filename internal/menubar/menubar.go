@@ -12,6 +12,7 @@ import "C"
 
 import (
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -29,10 +30,23 @@ const (
 var (
 	mu      sync.Mutex
 	handler func(Event)
+
+	windowVisible, popoverVisible atomic.Bool
 )
+
+// These never ask the main thread, which may be waiting for the caller when
+// the app quits. A window in the Dock counts as visible.
+func WindowVisible() bool  { return windowVisible.Load() }
+func PopoverVisible() bool { return popoverVisible.Load() }
 
 //export menubarEvent
 func menubarEvent(kind C.int) {
+	switch Event(kind) {
+	case PopoverShown, PopoverHidden:
+		popoverVisible.Store(Event(kind) == PopoverShown)
+	case WindowShown, WindowHidden:
+		windowVisible.Store(Event(kind) == WindowShown)
+	}
 	mu.Lock()
 	h := handler
 	mu.Unlock()
@@ -85,18 +99,3 @@ func HideWindow()                  { C.mbHideWindow() }
 func TogglePopover()               { C.mbTogglePopover() }
 func HidePopover()                 { C.mbHidePopover() }
 func SetPopoverHeight(h int)       { C.mbSetPopoverHeight(C.int(h)) }
-func WindowVisible() bool          { return C.mbWindowVisible() != 0 }
-func PopoverVisible() bool         { return C.mbPopoverVisible() != 0 }
-
-// InDock says whether macOS shows a Dock icon now.
-func InDock() bool { return C.mbInDock() != 0 }
-
-// Snapshot saves PNGs of the icon and of the visible windows, for tests.
-func Snapshot(prefix string) {
-	p := C.CString(prefix)
-	defer C.free(unsafe.Pointer(p))
-	C.mbSnapshot(p)
-}
-
-// ClickIcon does what a left click does, for tests.
-func ClickIcon() { C.mbClickIcon() }

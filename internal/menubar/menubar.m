@@ -32,11 +32,6 @@ static void onMain(dispatch_block_t f) {
 	else dispatch_async(dispatch_get_main_queue(), f);
 }
 
-static void onMainWait(dispatch_block_t f) {
-	if (NSThread.isMainThread) f();
-	else dispatch_sync(dispatch_get_main_queue(), f);
-}
-
 static WKWebView *findWebView(NSView *v) {
 	if ([v isKindOfClass:WKWebView.class]) return (WKWebView *)v;
 	for (NSView *s in v.subviews) {
@@ -95,6 +90,9 @@ static void drawOctopus(NSRect r) {
 	[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 	// Wails also takes the focus. Hiding gives it back to the app in use, and
 	// unhiding lets the popover load before the first click.
+	// Opening the app again, from Finder or Spotlight, shows the window.
+	[NSAppleEventManager.sharedAppleEventManager setEventHandler:self andSelector:@selector(reopen:reply:)
+		forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (self.inDock) return;
 		[NSApp hide:nil];
@@ -103,6 +101,8 @@ static void drawOctopus(NSRect r) {
 		});
 	});
 }
+
+- (void)reopen:(NSAppleEventDescriptor *)e reply:(NSAppleEventDescriptor *)r { mbShowWindow(0, 0); }
 
 - (void)willPowerOff:(NSNotification *)n {
 	// Wails refuses the system's request to quit, which would stop a restart.
@@ -306,22 +306,6 @@ void mbSetPopoverHeight(int height) {
 		f.size.height = height;
 		[bar.panel setFrame:f display:YES];
 	});
-}
-
-int mbWindowVisible(void) {
-	__block int v = 0;
-	onMainWait(^{ v = bar.window.visible || bar.window.miniaturized; });
-	return v;
-}
-int mbPopoverVisible(void) {
-	__block int v = 0;
-	onMainWait(^{ v = bar.panel.visible; });
-	return v;
-}
-int mbInDock(void) {
-	__block int v = 0;
-	onMainWait(^{ v = NSApp.activationPolicy == NSApplicationActivationPolicyRegular; });
-	return v;
 }
 
 // mbSnapshot saves what the icon, the popover and the window show, without

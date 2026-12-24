@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -36,6 +35,7 @@ import (
 	"tentacles/internal/report"
 	"tentacles/internal/sensors"
 	"tentacles/internal/stats"
+	"tentacles/skill"
 )
 
 const usage = `usage: tentacles [-m alias] <command>
@@ -84,9 +84,6 @@ On the borrowed Mac, with sudo:
 
 // version is set by scripts/release.sh.
 var version = "dev"
-
-//go:embed skill/SKILL.md
-var skill []byte
 
 // daemonSocket is a variable so that tests never reach a real daemon.
 var daemonSocket = ctl.Socket
@@ -464,7 +461,7 @@ func installSkill() (string, error) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return "", err
 	}
-	return p, os.WriteFile(p, skill, 0o644)
+	return p, os.WriteFile(p, skill.File, 0o644)
 }
 
 func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) error {
