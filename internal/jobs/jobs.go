@@ -93,6 +93,8 @@ type Store struct {
 	Err                 io.Writer // notes for whoever follows an output
 	// frozen are the pauses the dispatcher could not write down.
 	frozen map[string]time.Time
+	// seen are the jobs the dispatcher has looked at before.
+	seen map[string]bool
 }
 
 func (s Store) machine() Machine {
@@ -764,7 +766,8 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 			failed = errors.Join(failed, s.drop(j))
 		}
 	}
-	failed = errors.Join(failed, s.sweep())
+	unknown, err := s.sweep()
+	failed = errors.Join(failed, err)
 	if !projects {
 		return kept, failed
 	}
@@ -773,7 +776,10 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 		return kept, errors.Join(failed, err)
 	}
 	for _, d := range dirs {
-		if validName.MatchString(d.Name()) && !busy[d.Name()] {
+		// A job nobody can read may be working in the folder of its project,
+		// which only its name still tells.
+		theirs := slices.ContainsFunc(unknown, func(job string) bool { return strings.HasPrefix(job, d.Name()+"-") })
+		if validName.MatchString(d.Name()) && !busy[d.Name()] && !theirs {
 			failed = errors.Join(failed, removeAll(filepath.Join(s.Dir, "projects", d.Name())))
 		}
 	}
@@ -781,19 +787,26 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 }
 
 // sweep removes what a cut left and no job knows: half made job folders and
-// copies. The lock is held, under which jobs are made.
-func (s Store) sweep() (failed error) {
+// copies. unknown are the jobs that are there but cannot be read: they keep
+// what is theirs. The lock is held, under which jobs are made.
+func (s Store) sweep() (unknown []string, failed error) {
 	known := map[string]bool{}
 	entries, _ := os.ReadDir(filepath.Join(s.Dir, "jobs"))
 	for _, e := range entries {
 		j, err := s.load(e.Name())
-		if err != nil {
+		if err == nil {
+			if j.Copy {
+				known[j.Folder] = true
+			}
+			continue
+		}
+		_, missing := os.Stat(filepath.Join(s.jobDir(e.Name()), "job.json"))
+		if errors.Is(missing, fs.ErrNotExist) && !held(s.alivePath(e.Name())) {
 			failed = errors.Join(failed, removeAll(s.jobDir(e.Name())))
 			continue
 		}
-		if j.Copy {
-			known[j.Folder] = true
-		}
+		unknown = append(unknown, e.Name())
+		known[copies+"/"+e.Name()] = true // its copy bears its name
 	}
 	left, _ := os.ReadDir(filepath.Join(s.Dir, copies))
 	for _, e := range left {
@@ -801,7 +814,7 @@ func (s Store) sweep() (failed error) {
 			failed = errors.Join(failed, removeAll(filepath.Join(s.Dir, copies, e.Name())))
 		}
 	}
-	return failed
+	return unknown, failed
 }
 
 // Folder says where a job's results are, inside the store's folder: its own,

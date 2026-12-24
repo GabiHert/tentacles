@@ -253,10 +253,10 @@ func TestAStartingJobIsTheNewest(t *testing.T) {
 	if p := decide([]*Job{b, a}, roomy(map[string]int64{"a": 2950, "b": 1}), t0); p.Pause != nil {
 		t.Fatal("paused the older one")
 	}
-	// With no process yet it holds nobody back.
+	// Also before it has a process.
 	c := running("c", 100, time.Minute)
-	if p := decide([]*Job{b, a, c}, roomy(map[string]int64{"a": 2900, "c": 50}), t0); p.Pause != c {
-		t.Fatalf("%+v", p.Pause)
+	if p := decide([]*Job{b, a, c}, roomy(map[string]int64{"a": 2900, "c": 50}), t0); p.Pause != nil {
+		t.Fatal("paused", p.Pause.Name)
 	}
 }
 

@@ -45,14 +45,17 @@ func detach(command []string, last string, out *os.File, extra ...*os.File) erro
 func (s Store) Run(name string) error {
 	syscall.CloseOnExec(3) // the lock is this process's, not the job's
 	var j Job
+	// The guard spares this process, so it asks for itself, right before the
+	// command: the lid may have opened since the dispatcher asked. Asked before
+	// the lock is taken, which a slow guard must not hold up.
+	may := s.machine().MayRun()
 	err := s.change(name, func(x *Job) error {
 		switch {
+		case x.State != stateStarting: // no longer this supervisor's to run
+			return nil
 		case s.cancelled(name):
 			x.State, x.Result, x.Started, x.Ended = stateEnded, "cancelled", time.Time{}, time.Now()
-		// The guard spares this process, so it asks for itself, right before
-		// the command: the lid may have opened since the dispatcher asked. The
-		// job goes back to its place in line.
-		case !s.machine().MayRun():
+		case !may: // the job goes back to its place in line
 			x.State, x.Started, x.Why = stateWaiting, time.Time{}, stoppedWhy
 		default:
 			// Said before the command starts: from here on it is never run again.
@@ -141,6 +144,15 @@ func (s Store) kick() error {
 // Revive starts the dispatcher again when jobs need one, as after a restart of
 // the Mac.
 func (s Store) Revive() error {
+	// What the files say: one whose supervisor and dispatcher both died is
+	// not over until a dispatcher has seen to what it left running.
+	entries, _ := os.ReadDir(filepath.Join(s.Dir, "jobs"))
+	for _, e := range entries {
+		if j, err := s.load(e.Name()); err == nil && j.State != "" && j.State != stateEnded {
+			return s.kick()
+		}
+	}
+	// And the one slot of the version before.
 	name, err := s.anyLive()
 	if err != nil || name == "" {
 		return err
@@ -151,7 +163,7 @@ func (s Store) Revive() error {
 // RunDispatcher looks after the jobs until none runs or waits. Only one does at
 // a time.
 func (s Store) RunDispatcher() error {
-	s.frozen = map[string]time.Time{}
+	s.frozen, s.seen = map[string]time.Time{}, map[string]bool{}
 	for {
 		if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 			return err
@@ -294,10 +306,14 @@ func (s Store) tick() (more bool, err error) {
 			tree = append(tree, Member{pid, p.Start})
 			stray = stray || p.Stopped
 		}
-		// Stopped and not paused: a dispatcher died between the two, or could
-		// not write. It goes on, if it may.
-		if stray && !j.Paused && j.State == stateRunning && m.MayRun() {
+		// Stopped and not paused when first seen: a dispatcher died between
+		// the two, or could not write. It goes on, if it may. Later the job
+		// may stop processes of its own.
+		if stray && !s.seen[j.Name] && !j.Paused && j.State == stateRunning && m.MayRun() {
 			s.signal(j.Name, syscall.SIGCONT)
+		}
+		if s.seen != nil {
+			s.seen[j.Name] = true
 		}
 		if !j.legacy {
 			err = errors.Join(err, s.note(j.Name, tree, r.Used[j.Name]))

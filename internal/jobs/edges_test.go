@@ -199,7 +199,10 @@ func TestAStoppedJobNobodyPausedGoesOn(t *testing.T) {
 	j := h.send("p", h.hold("p"), 0.1)
 	h.until("it has a process", func() bool { return h.job(j.Name).PID != 0 })
 	pid := h.job(j.Name).PID
+	syscall.Kill(h.dispatcher(), syscall.SIGKILL)
+	h.until("the dispatcher is gone", func() bool { return h.dispatcher() == 0 })
 	h.pauseIt(pid)
+	h.Revive()
 	h.until("it goes on", func() bool { return !strings.HasPrefix(processState(pid), "T") })
 	h.release("p")
 	h.ended(j.Name)

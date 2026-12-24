@@ -133,12 +133,10 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 	// The last one awake goes on: pausing it would help nobody.
 	if (full && !enough || short) && awake > 1 {
 		for _, j := range slices.Backward(active) {
-			_, there := r.Used[j.Name]
-			// One still starting with no process yet has nothing to stop.
-			if j.Paused || j.legacy || j.Cancelling || j.State == stateStarting && !there {
+			if j.Paused || j.legacy || j.Cancelling {
 				continue
 			}
-			// With a process it cannot be paused yet, and the older ones are
+			// One still starting cannot be paused yet, and the older ones are
 			// not to pay for it.
 			if j.State == stateRunning {
 				p.Pause = j
