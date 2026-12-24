@@ -48,7 +48,7 @@ func IconFor(s State, opened time.Time) Icon {
 			if live(m.Mode) && running(j.State) {
 				i.Jobs++
 			}
-			if j.State == "interrupted" && j.Ended != nil && j.Ended.After(opened) {
+			if j.State == "interrupted" && last(j).After(opened) {
 				i.NeedsYou = true
 			}
 		}
@@ -69,6 +69,15 @@ func IconFor(s State, opened time.Time) Icon {
 		i.Label = "tentacles, ready"
 	}
 	return i
+}
+
+// last is the latest moment a job is known to have run: its end, or without
+// one its start.
+func last(j Job) time.Time {
+	if j.Ended != nil {
+		return *j.Ended
+	}
+	return j.Started
 }
 
 func updateOut(u Update) bool {
@@ -107,23 +116,34 @@ func macNews(old, m Mac, since time.Time) []Notification {
 	}
 	for _, j := range m.Jobs {
 		was := slices.IndexFunc(old.Jobs, func(o Job) bool { return o.Name == j.Name })
-		if j.Ended == nil || was >= 0 && !running(old.Jobs[was].State) {
+		if running(j.State) || was >= 0 && !running(old.Jobs[was].State) {
 			continue
 		}
-		took := duration(j.Ended.Sub(j.Started))
+		// An interruption may have no known end, and then no length.
+		took, after := "", ""
+		if j.Ended != nil {
+			took = duration(j.Ended.Sub(j.Started))
+			after = " after " + took + " of " + j.Command
+		} else {
+			after = " while " + j.Command + " was running"
+		}
 		output := Show{Tab: "jobs", Job: j.Name}
 		switch j.State {
 		case "succeeded":
-			note(j.Name, "Job succeeded on "+m.Alias, j.Command+" in "+j.Project+", "+took, "Output", output)
+			body := j.Command + " in " + j.Project
+			if took != "" {
+				body += ", " + took
+			}
+			note(j.Name, "Job succeeded on "+m.Alias, body, "Output", output)
 		case "failed":
 			note(j.Name, "Job failed on "+m.Alias, fmt.Sprintf("%s in %s, exit code %d", j.Command, j.Project, j.ExitCode), "Output", output)
 		case "interrupted":
-			body := "It stopped after " + took + " of " + j.Command
+			body := "It stopped" + after
 			switch j.Cause {
 			case "lid":
-				body = "Its lid was opened after " + took + " of " + j.Command
+				body = "Its lid was opened" + after
 			case "charger":
-				body = "Its charger was unplugged after " + took + " of " + j.Command
+				body = "Its charger was unplugged" + after
 			}
 			note(j.Name, m.Alias+" stopped, and so did your job", body, "Details", Show{Tab: "overview"})
 		}
@@ -131,7 +151,7 @@ func macNews(old, m Mac, since time.Time) []Notification {
 	if old.Mode != "working" && m.Mode == "working" && len(old.Jobs) > 0 && len(m.Jobs) > 0 {
 		// The newest job, already known as interrupted.
 		if j := m.Jobs[0]; j.State == "interrupted" && old.Jobs[0].Name == j.Name && old.Jobs[0].State == "interrupted" &&
-			j.Ended != nil && j.Ended.After(since) {
+			last(j).After(since) {
 			note(j.Name+"/again", m.Alias+" is working again", "You can run "+j.Command+" once more", "Run again",
 				Show{Tab: "jobs", Job: j.Name, Dialog: "newjob"})
 		}

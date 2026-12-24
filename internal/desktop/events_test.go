@@ -29,9 +29,9 @@ func with(macs ...Mac) State {
 
 func TestDurations(t *testing.T) {
 	for d, want := range map[time.Duration]string{
-		59 * time.Second: "less than a minute",
-		14 * time.Minute: "14 min",
-		time.Hour:        "1 h",
+		59 * time.Second:  "less than a minute",
+		14 * time.Minute:  "14 min",
+		time.Hour:         "1 h",
 		108 * time.Minute: "1 h 48 min",
 		52 * time.Hour:    "2 days, 4 hours",
 		25 * time.Hour:    "1 day, 1 hour",
@@ -51,6 +51,8 @@ func TestNotifications(t *testing.T) {
 	failed.ExitCode, failed.Command, failed.Project = 1, "go test", "api"
 	lid, charger, unknown := job("interrupted", 12*time.Minute), job("interrupted", 12*time.Minute), job("interrupted", 12*time.Minute)
 	lid.Cause, charger.Cause = "lid", "charger"
+	endless := unknown
+	endless.Ended = nil
 	before := job("interrupted", -time.Hour)
 	before.Cause = "lid"
 	first := mac("checking")
@@ -86,6 +88,8 @@ func TestNotifications(t *testing.T) {
 			note("office stopped, and so did your job", "Its charger was unplugged after 12 min of npm test", "Details")},
 		{"unknown cause", with(mac("working", job("running", 0))), with(mac("stopped", unknown)),
 			note("office stopped, and so did your job", "It stopped after 12 min of npm test", "Details")},
+		{"interrupted with no known end", with(mac("working", job("running", 0))), with(mac("stopped", endless)),
+			note("office stopped, and so did your job", "It stopped while npm test was running", "Details")},
 		{"working again", with(mac("stopped", lid)), with(mac("working", lid)),
 			note("office is working again", "You can run npm test once more", "Run again")},
 		{"working again, no interruption", with(mac("stopped", job("succeeded", time.Minute))), with(mac("working", job("succeeded", time.Minute))), nil},

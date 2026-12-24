@@ -1,0 +1,460 @@
+package fakemac
+
+// What each fake does with what it was run with.
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"tentacles/internal/report"
+)
+
+const marker = "-fakemac"
+
+// Main runs a fake and exits when the program was started as one. Otherwise it
+// does nothing.
+func Main() {
+	if len(os.Args) < 4 || os.Args[1] != marker {
+		return
+	}
+	w := &World{Dir: os.Args[2]}
+	tool, args := os.Args[3], os.Args[4:]
+	// One line per call, so that a test can search arguments and environment.
+	env, _ := json.Marshal(os.Environ())
+	w.log("calls", "%s %q env=%s", tool, args, env)
+	os.Exit(w.run(tool, args))
+}
+
+func (w *World) run(tool string, args []string) int {
+	switch tool {
+	case "ssh":
+		return w.ssh(args)
+	case "scp":
+		return w.copy(addrOf(args[len(args)-1]), "scp", 255)
+	case "rsync":
+		return w.rsync(args)
+	case "ssh-copy-id":
+		return w.copyID(args)
+	case "ssh-keygen":
+		return keygen(args)
+	case "ssh-keyscan":
+		addr := args[len(args)-1]
+		if m, err := w.Get(addr); err == nil && !m.Down {
+			fmt.Printf("%s ssh-ed25519 %s\n", addr, KeyBlob(addr))
+		}
+		return 0
+	}
+	return 2
+}
+
+// addrOf takes the address out of user@address or user@address:path.
+func addrOf(s string) string {
+	_, after, ok := strings.Cut(s, "@")
+	if !ok {
+		return ""
+	}
+	addr, _, _ := strings.Cut(after, ":")
+	return strings.ToLower(addr)
+}
+
+func say(code int, format string, args ...any) int {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	return code
+}
+
+// reach waits as that Mac would, and answers for one that cannot be reached.
+func (w *World) reach(addr string) (Mac, int) {
+	m, err := w.Get(addr)
+	if err != nil || m.Down {
+		return m, say(255, "ssh: connect to host %s port 22: Operation timed out", addr)
+	}
+	time.Sleep(time.Duration(m.DelayMS) * time.Millisecond)
+	if m, err = w.Get(addr); err != nil || m.Down {
+		return m, say(255, "Connection closed by %s port 22", addr)
+	}
+	if m.KeyChanged {
+		return m, say(255, "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.")
+	}
+	return m, 0
+}
+
+func (w *World) copy(addr, what string, code int) int {
+	m, bad := w.reach(addr)
+	if bad != 0 {
+		return bad
+	}
+	if msg, ok := m.Fail[what]; ok {
+		return say(code, "%s", msg)
+	}
+	return 0
+}
+
+func (w *World) rsync(args []string) int {
+	from, to := args[len(args)-2], args[len(args)-1]
+	if addr := addrOf(from); addr != "" {
+		return w.copy(addr, "rsync", 23)
+	}
+	return w.copy(addrOf(to), "rsync", 12)
+}
+
+func (w *World) copyID(args []string) int {
+	host := args[len(args)-1]
+	addr := addrOf(host)
+	m, bad := w.reach(addr)
+	if bad != 0 {
+		return bad
+	}
+	if m.KeyOnly {
+		return say(1, "%s: Permission denied (publickey).", host)
+	}
+	ask := exec.Command(os.Getenv("SSH_ASKPASS"), host+"'s password:")
+	out, err := ask.Output()
+	if err != nil || Sum(strings.TrimSuffix(string(out), "\n")) != m.PasswordSum {
+		return say(1, "%s: Permission denied (publickey,password,keyboard-interactive).", host)
+	}
+	w.Set(addr, func(m *Mac) { m.LetIn = true })
+	return 0
+}
+
+func keygen(args []string) int {
+	value := func(flag string) string {
+		if i := slices.Index(args, flag); i >= 0 && i+1 < len(args) {
+			return args[i+1]
+		}
+		return ""
+	}
+	if addr := value("-F"); addr != "" {
+		b, _ := os.ReadFile(value("-f"))
+		found := 1
+		for line := range strings.Lines(string(b)) {
+			if strings.HasPrefix(line, addr+" ") {
+				fmt.Print(line)
+				found = 0
+			}
+		}
+		return found
+	}
+	key := value("-f")
+	if err := os.WriteFile(key, []byte("fake private key\n"), 0o600); err != nil {
+		return say(1, "%v", err)
+	}
+	if err := os.WriteFile(key+".pub", []byte("ssh-ed25519 "+KeyBlob("this mac")+"\n"), 0o600); err != nil {
+		return say(1, "%v", err)
+	}
+	return 0
+}
+
+// words splits a script made of bare and single-quoted words.
+func words(s string) (out []string) {
+	var w strings.Builder
+	quoted, started := false, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			quoted, started = !quoted, true
+		case c == '\\' && !quoted && i+1 < len(s):
+			i++
+			w.WriteByte(s[i])
+			started = true
+		case c == ' ' && !quoted:
+			if started {
+				out = append(out, w.String())
+				w.Reset()
+				started = false
+			}
+		default:
+			w.WriteByte(c)
+			started = true
+		}
+	}
+	if started {
+		out = append(out, w.String())
+	}
+	return out
+}
+
+func (w *World) ssh(args []string) int {
+	tty := false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "-o", "-i", "-F":
+			args = args[1:]
+		case "-tt", "-t":
+			tty = true
+		}
+		args = args[1:]
+	}
+	if len(args) < 2 {
+		return say(255, "usage")
+	}
+	addr, script := addrOf(args[0]), args[1]
+	if strings.HasSuffix(script, "tentacles report") {
+		// Held while this process lives: a second report would be an overlap.
+		if l, err := os.OpenFile(filepath.Join(w.Dir, "busy", addr), os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+			defer l.Close()
+			if syscall.Flock(int(l.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+				w.log("overlaps", "%s", addr)
+			}
+		}
+	}
+	m, bad := w.reach(addr)
+	if bad != 0 {
+		return bad
+	}
+	if !m.LetIn {
+		return say(255, "jobs@%s: Permission denied (publickey,password,keyboard-interactive).", addr)
+	}
+	if msg, ok := m.Fail["ssh"]; ok {
+		return say(1, "%s", msg)
+	}
+	switch {
+	case script == "true" || strings.HasPrefix(script, "mkdir -p .cache"):
+		return 0
+	case strings.HasPrefix(script, "export LC_ALL=C; sudo"):
+		return w.sudo(addr, m, script)
+	case strings.HasPrefix(script, "umask 077;"):
+		return w.write(addr, script)
+	case tty:
+		return w.extend(addr, m, script)
+	case strings.HasPrefix(script, "/bin/sh -c "):
+		return check(m, words(script)[2])
+	}
+	if m.NotInstalled {
+		return say(127, "sh: /usr/local/bin/tentacles: No such file or directory")
+	}
+	f := words(script)
+	if len(f) < 2 {
+		return say(1, "unexpected command")
+	}
+	switch f[1] {
+	case "report":
+		if m.TooOld {
+			return say(1, "tentacles: unknown command: report")
+		}
+		if json.NewEncoder(os.Stdout).Encode(m.Report) != nil {
+			return 1
+		}
+		return 0
+	case "off", "on":
+		return w.control(addr, f[1])
+	case "job":
+		return w.job(addr, m, f[2:])
+	}
+	return say(1, "tentacles: unknown command: %s", f[1])
+}
+
+func (w *World) control(addr, cmd string) int {
+	w.Set(addr, func(m *Mac) {
+		s := m.Report.Status
+		if s == nil {
+			return
+		}
+		switch {
+		case cmd == "off":
+			s.Mode, s.MaintenanceUntil = "maintenance", time.Now().Add(time.Hour)
+		case s.LidClosed && s.OnAC:
+			s.Mode, s.MaintenanceUntil = "working", time.Time{}
+		default:
+			s.Mode, s.MaintenanceUntil = "stopped", time.Time{}
+		}
+	})
+	return 0
+}
+
+func (w *World) job(addr string, m Mac, f []string) int {
+	cmd, rest := f[0], f[1:]
+	if msg, ok := m.Fail[cmd]; ok {
+		return say(1, "tentacles: %s", msg)
+	}
+	busy := slices.ContainsFunc(m.Report.Jobs, func(j report.Job) bool { return j.State == "running" })
+	switch cmd {
+	case "allowed", "ready":
+		if s := m.Report.Status; s == nil {
+			return say(1, "tentacles: the daemon did not answer")
+		} else if s.Mode != "working" && s.Mode != "maintenance" {
+			return say(1, "tentacles: the Mac is stopped: close its lid and connect the charger")
+		}
+		if cmd == "ready" && busy {
+			return say(1, "tentacles: a job is already running: %s", m.Report.Jobs[0].Name)
+		}
+	case "start":
+		now := time.Now()
+		name := rest[0] + "-" + now.Format("0102-150405.000")
+		w.Set(addr, func(m *Mac) {
+			j := report.Job{Name: name, Project: rest[0], Command: rest[1:], State: "running", Started: now}
+			m.Report.Jobs = append([]report.Job{j}, m.Report.Jobs...)
+		})
+		fmt.Println(name)
+	case "cancel":
+		if !slices.ContainsFunc(m.Report.Jobs, func(j report.Job) bool { return j.Name == rest[0] && j.State == "running" }) {
+			return say(1, "tentacles: %s is not running", rest[0])
+		}
+		w.Set(addr, func(m *Mac) {
+			for i, j := range m.Report.Jobs {
+				if j.Name == rest[0] {
+					m.Report.Jobs[i].State, m.Report.Jobs[i].Ended = "cancelled", time.Now()
+				}
+			}
+		})
+	case "logs":
+		fmt.Print(m.Output[rest[len(rest)-1]])
+	case "clean":
+		w.Set(addr, func(m *Mac) {
+			m.Report.Jobs = slices.DeleteFunc(m.Report.Jobs, func(j report.Job) bool { return j.State != "running" })
+		})
+	}
+	return 0
+}
+
+// write is "cat > file": a new extension, or the token of Claude Code.
+func (w *World) write(addr, script string) int {
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+		return 1
+	}
+	if strings.Contains(script, "claude-token") {
+		w.Set(addr, func(m *Mac) { m.Report.Claude.SignedIn = true })
+	}
+	return 0
+}
+
+func (w *World) sudo(addr string, m Mac, script string) int {
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return say(1, "sudo: no password was provided")
+	}
+	if Sum(strings.TrimSuffix(line, "\n")) != m.PasswordSum {
+		return say(1, "Sorry, try again.\nsudo: no password was provided\nsudo: 1 incorrect password attempt")
+	}
+	if m.NotAdmin {
+		return say(1, "jobs is not in the sudoers file.")
+	}
+	what := "install"
+	if strings.Contains(script, "tentacles-new prepare ") {
+		what = "prepare"
+	}
+	fmt.Println("- daemon...")
+	time.Sleep(time.Duration(m.DelayMS) * time.Millisecond)
+	if msg, ok := m.Fail[what]; ok {
+		return say(1, "tentacles: %s", msg)
+	}
+	w.Set(addr, func(m *Mac) {
+		// The new daemon starts in maintenance.
+		m.TooOld, m.NotInstalled = false, false
+		m.Report.Version = w.Latest()
+		m.Report.Status = &report.Status{Mode: "maintenance", LidClosed: false, OnAC: true, Version: w.Latest(),
+			MaintenanceUntil: time.Now().Add(time.Hour)}
+	})
+	return 0
+}
+
+// SetLatest says which version an install puts on a Mac.
+func (w *World) SetLatest(v string) error {
+	return os.WriteFile(filepath.Join(w.Dir, "latest"), []byte(v), 0o600)
+}
+
+// Latest is that version.
+func (w *World) Latest() string {
+	b, _ := os.ReadFile(filepath.Join(w.Dir, "latest"))
+	return string(b)
+}
+
+var (
+	extensionFile = regexp.MustCompile(`\. \./([a-z0-9-]+)\.new`)
+	marks         = regexp.MustCompile(`tentacles-[0-9a-f]{16}:`)
+)
+
+// extend is an extension installing in a terminal, with sudo asking first.
+func (w *World) extend(addr string, m Mac, script string) int {
+	name := extensionFile.FindStringSubmatch(script)
+	if name == nil {
+		return say(1, "no extension")
+	}
+	says, known := m.Software[name[1]]
+	installed := slices.Contains(m.Report.Extensions, name[1])
+	if installed && known && says == "" {
+		fmt.Println("already working\r")
+		return 0
+	}
+	var prompt, authorized string
+	for _, s := range marks.FindAllString(script, -1) {
+		switch {
+		case prompt == "":
+			prompt = s
+		case s != prompt:
+			authorized = s
+		}
+	}
+	fmt.Print(prompt)
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return say(1, "sudo: no password was provided")
+	}
+	if Sum(strings.TrimSuffix(line, "\n")) != m.PasswordSum {
+		fmt.Print("\r\nSorry, try again.\r\n" + prompt)
+		time.Sleep(10 * time.Second) // until the caller gives up
+		return 1
+	}
+	if m.NotAdmin {
+		fmt.Print("\r\njobs is not in the sudoers file.\r\n")
+		return 1
+	}
+	fmt.Print("\r\n" + authorized + "\r\n")
+	fmt.Print("installing " + name[1] + "\r\n")
+	time.Sleep(time.Duration(m.DelayMS) * time.Millisecond)
+	text, ok := strings.CutPrefix(says, "ok:")
+	if says != "" {
+		fmt.Print(strings.ReplaceAll(text, "\n", "\r\n") + "\r\n")
+		if !ok {
+			return 1
+		}
+	}
+	fmt.Print("installed\r\n")
+	w.Set(addr, func(m *Mac) {
+		if !slices.Contains(m.Report.Extensions, name[1]) {
+			m.Report.Extensions = append(m.Report.Extensions, name[1])
+		}
+		if m.Software == nil {
+			m.Software = map[string]string{}
+		}
+		m.Software[name[1]] = ""
+	})
+	return 0
+}
+
+// check runs the check of the installed extensions.
+func check(m Mac, script string) int {
+	_, after, ok := strings.Cut(script, "for f in ")
+	files, _, ok2 := strings.Cut(after, "; do")
+	if !ok || !ok2 {
+		return say(1, "unexpected command")
+	}
+	names := m.Report.Extensions
+	if files != "*.sh" {
+		names = nil
+		for _, f := range strings.Fields(files) {
+			if n := strings.TrimSuffix(f, ".sh"); slices.Contains(m.Report.Extensions, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	code := 0
+	for _, n := range names {
+		if m.Software[n] == "" {
+			fmt.Printf("ok      %s\n", n)
+		} else {
+			fmt.Printf("FAILED  %s\n", n)
+			code = 1
+		}
+	}
+	return code
+}
