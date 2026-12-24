@@ -93,8 +93,9 @@ func Notifications(old, new State, since time.Time) []Notification {
 	var out []Notification
 	for _, m := range new.Macs {
 		i := slices.IndexFunc(old.Macs, func(o Mac) bool { return o.Alias == m.Alias })
-		// Before a first answer nothing is known, so nothing is news.
-		if i >= 0 && old.Macs[i].LastSeen != nil {
+		// Before a first answer nothing is known, so nothing is news. A time
+		// from before the app started is one it remembers, not an answer.
+		if i >= 0 && old.Macs[i].LastSeen != nil && !old.Macs[i].LastSeen.Before(since) {
 			out = append(out, macNews(old.Macs[i], m, since)...)
 		}
 	}

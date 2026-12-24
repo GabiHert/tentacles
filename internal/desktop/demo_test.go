@@ -29,7 +29,12 @@ func TestSeed(t *testing.T) {
 	s := r.start()
 	office := r.mode("office", "working")
 	r.mode("studio", "stopped")
-	r.mode("bedroom", "noanswer")
+	last := r.mode("bedroom", "noanswer").LastSeen
+	now := time.Now()
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	if last == nil || last.Before(midnight) || !last.Before(now) {
+		t.Errorf("bedroom was last seen %v, want earlier today", last)
+	}
 	if len(office.Jobs) != 2 || office.Jobs[0].State != "succeeded" || office.Jobs[1].State != "failed" || office.Jobs[1].ExitCode != 1 {
 		t.Errorf("office: %+v", office.Jobs)
 	}

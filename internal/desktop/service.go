@@ -31,6 +31,9 @@ type Service struct {
 	macs    map[string]*machine
 	primary string // the default Mac
 	cfg     config
+	seen    map[string]time.Time // when each address last answered
+	unsaved bool                 // seen changed since it was written
+	savedAt time.Time
 	catalog []extensions.Extension
 
 	offline       bool
@@ -61,6 +64,7 @@ func New(d Deps) *Service {
 	s.started = d.Now()
 	s.opened = s.started
 	s.loadSettings()
+	s.loadSeen()
 	s.reload()
 	s.look()
 	s.mu.Lock()

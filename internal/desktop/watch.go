@@ -68,6 +68,7 @@ func (s *Service) watch() {
 		s.checkDue()
 		s.publish()
 		s.mu.Unlock()
+		s.saveSeen()
 		select {
 		case <-s.ctx.Done():
 			return
@@ -127,6 +128,20 @@ func (s *Service) apply(l *macs.List) {
 		s.macs[alias] = &machine{alias: alias, host: host, ctx: ctx, cancel: cancel, conn: make(chan struct{}, 1),
 			last:       Mac{User: user, Address: address, Mode: "checking", VersionState: "unknown", Jobs: []Job{}},
 			cancelling: map[string]bool{}, checks: map[string]string{}, logs: map[string]string{}}
+		if at, ok := s.seen[string(host)]; ok {
+			s.macs[alias].last.LastSeen = &at
+		}
+	}
+	// A Mac taken off the list is forgotten.
+	listed := map[string]bool{}
+	for _, host := range l.Macs {
+		listed[string(host)] = true
+	}
+	for host := range s.seen {
+		if !listed[host] {
+			delete(s.seen, host)
+			s.unsaved = true
+		}
 	}
 }
 
@@ -281,6 +296,7 @@ func (s *Service) heard(m *machine, r *report.Report, projects map[string]string
 	default:
 		now := s.d.Now()
 		last.LastSeen = &now
+		s.seen[string(m.host)], s.unsaved = now, true
 		last.Version = strings.TrimPrefix(r.Version, "v")
 		last.VersionState = versionState(s.d.Version, r.Version)
 		if last.VersionState != "old" {

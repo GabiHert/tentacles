@@ -6,6 +6,7 @@ package fakemac
 // is left behind.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -203,6 +204,16 @@ func Seed(w *World, home string) error {
 	}
 	list.Default = "office"
 
+	// bedroom answered earlier today, even when the day has barely begun.
+	seen := now.Add(-2 * time.Hour)
+	if midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local); seen.Before(midnight) {
+		seen = midnight
+	}
+	lastSeen, err := json.Marshal(map[string]time.Time{"jobs@bedroom-mac.local": seen})
+	if err != nil {
+		return err
+	}
+
 	config := filepath.Join(home, ".config", "tentacles")
 	project := filepath.Join(home, "Code", "my-project")
 	return errors.Join(
@@ -211,5 +222,6 @@ func Seed(w *World, home string) error {
 		write(filepath.Join(project, "README.md"), "A project to try jobs with.\n"),
 		write(filepath.Join(config, "projects.json"), fmt.Sprintf("{%q: %q}\n", "my-project", project)),
 		list.Save(filepath.Join(config, "macs.json")),
+		write(filepath.Join(config, "seen.json"), string(lastSeen)),
 	)
 }
