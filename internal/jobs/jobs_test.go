@@ -77,16 +77,29 @@ func TestJobLifecycle(t *testing.T) {
 	}
 }
 
+func until(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never:", what)
+		}
+	}
+}
+
 func TestCancelKillsStubbornJobAndChildren(t *testing.T) {
 	s := store(t)
 	name := start(t, s, `trap "" TERM; (while :; do sleep 0.2; date > alive; done) & wait; sleep 60`)
-	time.Sleep(time.Second)
+	// Not before the job ignores TERM, however slow its shell is to start.
+	until(t, "the job runs", func() bool {
+		_, err := os.Stat(filepath.Join(s.projectDir("p"), "alive"))
+		return err == nil
+	})
 	done := make(chan error)
-	go func() { done <- s.Cancel(name, 500*time.Millisecond) }()
-	time.Sleep(200 * time.Millisecond)
-	if all, err := s.List(); err != nil || !all[0].Cancelling || all[0].Result != "running" {
-		t.Fatal(all, err)
-	}
+	go func() { done <- s.Cancel(name, 3*time.Second) }()
+	until(t, "the job is cancelling", func() bool {
+		all, err := s.List()
+		return err == nil && all[0].Cancelling && all[0].Result == "running"
+	})
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
