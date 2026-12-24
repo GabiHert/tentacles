@@ -1,6 +1,6 @@
 # Build steps adapted from Hadron's Makefile.
 export PATH := $(HOME)/.gvm/pkgsets/go1.26.5/global/bin:$(HOME)/.gvm/gos/go1.26.5/bin:$(HOME)/.nvm/versions/node/v24.16.0/bin:$(PATH)
-.PHONY: build frontend test test-go test-fe release
+.PHONY: build demo frontend test test-go test-fe release
 
 APP := build/bin/Tentacles.app
 FRONTEND := app/frontend
@@ -16,6 +16,10 @@ build: frontend
 	bash scripts/bundle.sh $(PARTS)/tentacles $(PARTS)/app "$(VERSION)" $(APP)
 	bash scripts/sign-bundle.sh $(APP)
 	bash scripts/check-bundle.sh $(APP)
+
+# make demo builds "Tentacles Demo.app": fake Macs, a temporary home and its own identity.
+demo: frontend
+	bash scripts/demo.sh
 
 # npm ci only when the lock file is newer than what is installed. The build
 # empties dist, which the app embeds, so its placeholder is put back.

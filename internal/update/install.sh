@@ -68,12 +68,12 @@ reopen() {
 
 # wait_until <seconds> <command...>: succeeds as soon as the command does, fails after the time.
 wait_until() {
-  local n=$(($1 * 5))
+  # By the clock: on a busy Mac each try may take seconds.
+  local end=$((SECONDS + $1))
   shift
-  while [ "$n" -gt 0 ]; do
+  while [ "$SECONDS" -lt "$end" ]; do
     "$@" && return 0
     sleep 0.2
-    n=$((n - 1))
   done
   "$@"
 }
