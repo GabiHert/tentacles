@@ -1,8 +1,8 @@
-// The window, by role and accessible name.
+// The window, by role and accessible name. A button that repeats in a list
+// says its row in its name ("Check OrbStack now", "Sign in on office").
 //
-// The rows of Extensions and of the Claude page have no accessible name of
-// their own, and their buttons share one ("Check now", "Connect"). row() finds
-// the innermost box that holds both a title and a button.
+// The rows themselves have no accessible name, so to read what a row says,
+// row() finds the innermost box that holds both its title and a button.
 import type { Locator, Page } from '@playwright/test';
 
 export class WindowScreen {

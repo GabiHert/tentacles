@@ -9,7 +9,7 @@ test.describe('J6 Claude', () => {
     await expect(desktop).toContainText('Adds an MCP server to its configuration');
     await shot('1-off');
 
-    await desktop.getByRole('button', { name: 'Connect', exact: true }).click();
+    await win.press('Connect Claude Desktop');
     await expect(win.dialog('Connect Claude Desktop?')).toBeVisible();
     await win.answer('Connect');
     await expect(desktop).toContainText('Almost there');
@@ -26,7 +26,7 @@ test.describe('J6 Claude', () => {
     await expect(win.says('The MCP server answered with 3 Macs')).toBeVisible();
     await shot('4-tested');
 
-    await desktop.getByRole('button', { name: 'Disconnect' }).click();
+    await win.press('Disconnect Claude Desktop');
     await expect(win.dialog('Disconnect Claude Desktop?')).toBeVisible();
     await win.answer('Disconnect');
     await expect(win.says('Disconnected. Restart Claude Desktop to finish.')).toBeVisible();
@@ -42,7 +42,7 @@ test.describe('J6 Claude', () => {
 
     const office = win.row('office');
     await expect(office).toContainText('Installed, not signed in');
-    await office.getByRole('button', { name: 'Sign in' }).click();
+    await win.press('Sign in on office');
     await expect(win.dialog('Sign in on office')).toContainText('claude setup-token');
     await win.type('Token', 'two words');
     await win.answer('Sign in');

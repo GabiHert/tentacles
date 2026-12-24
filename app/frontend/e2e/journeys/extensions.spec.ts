@@ -6,12 +6,12 @@ test.describe('J4 extensions', () => {
     await win.openTab('Extensions');
     const orbstack = win.row('OrbStack');
     await expect(orbstack).toContainText('Works');
-    await orbstack.getByRole('button', { name: 'Check now' }).click();
+    await win.press('Check OrbStack now');
     await expect(orbstack).toContainText('Works');
     await shot('1-checked');
 
     const disk = win.row('Disk limit');
-    await disk.getByRole('button', { name: 'Install', exact: true }).click();
+    await win.press('Install Disk limit');
     await expect(win.dialog('Password of the user jobs')).toContainText('install Disk limit');
     await win.type('Password', 'not-it');
     await win.answer('Continue');
@@ -36,7 +36,7 @@ test.describe('J4 extensions', () => {
     await win.fill('Name', 'node');
     await win.answer('Create');
     await expect(win.says('Created node.sh. Edit it, then install it here.')).toBeVisible();
-    await expect(win.row('node').getByRole('button', { name: 'Install', exact: true })).toBeEnabled();
+    await expect(win.button('Install node')).toBeEnabled();
     expect(stack.read('.config', 'tentacles', 'extensions', 'node.sh')).toContain('install()');
     await shot('5-created');
   });

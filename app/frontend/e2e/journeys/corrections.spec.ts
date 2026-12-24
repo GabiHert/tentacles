@@ -107,7 +107,7 @@ test.describe('J9 corrections', () => {
   test('two quick clicks on "Restart Claude" restart once', async ({ win, page }) => {
     await win.open();
     await win.claudePage();
-    await win.row('Claude Desktop').getByRole('button', { name: 'Connect', exact: true }).click();
+    await win.press('Connect Claude Desktop');
     await win.answer('Connect');
     await expect(win.button('Restart Claude')).toBeVisible();
     const asked = counting(page, 'restartDesktop');
