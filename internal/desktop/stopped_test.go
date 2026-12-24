@@ -176,3 +176,27 @@ func TestAStartThatFailsKeepsItsLogUntilTheNextReport(t *testing.T) {
 	r.orb("stopped")
 	r.wantNotes(1)
 }
+
+// A report that could not tell changes nothing.
+func TestUnsureSoftwareKeepsWhatWasKnown(t *testing.T) {
+	r := orbOffice(t, func(x *fakemac.Mac) { x.Report.Stopped = []string{"orbstack"} })
+	r.orb("stopped")
+	r.wantNotes(1)
+	say := func(stopped, unsure []string) {
+		r.set("office", func(x *fakemac.Mac) { x.Report.Stopped, x.Report.Unsure = stopped, unsure })
+		r.again()
+	}
+	for range 3 {
+		say(nil, []string{"orbstack"})
+		if got := software(find(r.s.State(), "office"), "orbstack").State; got != "stopped" {
+			t.Fatal("unsure after stopped:", got)
+		}
+		say([]string{"orbstack"}, nil)
+	}
+	r.wantNotes(1)
+	// Running is not forgotten either.
+	say(nil, nil)
+	r.orb("unknown")
+	say(nil, []string{"orbstack"})
+	r.orb("unknown")
+}

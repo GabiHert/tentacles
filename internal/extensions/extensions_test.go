@@ -75,6 +75,11 @@ func TestOrbStackRunningOnlyAsks(t *testing.T) {
 	up := func() bool {
 		return exec.Command("/bin/sh", "-c", `. "$1"; app=$2; running`, "sh", script, app).Run() == nil
 	}
+	exit := func() int {
+		c := exec.Command("/bin/sh", "-c", `. "$1"; app=$2; running`, "sh", script, app)
+		c.Run()
+		return c.ProcessState.ExitCode()
+	}
 	if up() {
 		t.Error("an app that is not installed counts as running")
 	}
@@ -94,7 +99,14 @@ func TestOrbStackRunningOnlyAsks(t *testing.T) {
 			t.Errorf("orb status %s: running = %t", status, !want)
 		}
 	}
-	if b, _ := os.ReadFile(calls); string(b) != "status\nstatus\nstatus\n" {
+	// An orb that is killed says nothing: the status of the kill goes on.
+	if err := os.WriteFile(code, []byte("137"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := exit(); got != 137 {
+		t.Errorf("killed orb: running exits %d", got)
+	}
+	if b, _ := os.ReadFile(calls); string(b) != "status\nstatus\nstatus\nstatus\n" {
 		t.Errorf("orb was run with %q", b)
 	}
 }

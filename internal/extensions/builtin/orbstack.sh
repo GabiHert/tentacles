@@ -17,8 +17,10 @@ check() {
 running() {
 	[ -d "$app" ] || return 1
 	"$app/Contents/MacOS/bin/orb" status >/dev/null 2>&1
-	case $? in 0 | 2) return 0 ;; esac
-	return 1
+	s=$?
+	case $s in 0 | 2) return 0 ;; esac
+	[ $s -le 128 ] && return 1
+	return $s # killed: it could not tell
 }
 
 install() {

@@ -20,41 +20,56 @@ const (
 	runningLimit = 2 * time.Second // for all of them together
 	maxScript    = 1 << 20
 	// stoppedCode is the only answer that means stopped: a script that does
-	// not load, exits by itself or is killed says nothing.
+	// not load or exits by itself says nothing. unsureCode is for a running()
+	// whose command was killed, which shows as a status of 129 to 159.
 	stoppedCode   = 100
-	runningScript = `. "$1" || exit 2; if (running); then exit 0; fi; exit 100`
+	unsureCode    = 101
+	runningScript = `. "$1" || exit 2
+if (running); then exit 0; else s=$?; [ $s -gt 128 ] && [ $s -lt 160 ] && exit 101; exit 100; fi`
+)
+
+type answer int
+
+const (
+	nothing answer = iota // up, or a script that cannot be asked
+	down
+	unsure // did not answer in time, or was killed
 )
 
 var hasRunning = regexp.MustCompile(`(?m)^running\(\)`)
 
-// stopped lists the extensions of dir whose running() fails, in the order of
-// names. Each runs at once, in a process of its own.
-func stopped(home, dir string, names []string) []string {
+// stopped lists the extensions of dir whose running() fails, and those that
+// could not tell, in the order of names. Each runs at once, in a process of
+// its own.
+func stopped(home, dir string, names []string) (down_, unsure_ []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), runningLimit)
 	defer cancel()
-	is := make([]bool, len(names))
+	is := make([]answer, len(names))
 	var wg sync.WaitGroup
 	for i, name := range names {
-		wg.Go(func() { is[i] = isStopped(ctx, home, filepath.Join(dir, name+".sh")) })
+		wg.Go(func() { is[i] = ask(ctx, home, filepath.Join(dir, name+".sh")) })
 	}
 	wg.Wait()
-	out := []string{}
+	down_, unsure_ = []string{}, []string{}
 	for i, name := range names {
-		if is[i] {
-			out = append(out, name)
+		switch is[i] {
+		case down:
+			down_ = append(down_, name)
+		case unsure:
+			unsure_ = append(unsure_, name)
 		}
 	}
-	return out
+	return down_, unsure_
 }
 
-func isStopped(ctx context.Context, home, script string) bool {
+func ask(ctx context.Context, home, script string) answer {
 	// Reading a pipe would wait for a writer.
 	if fi, err := os.Stat(script); err != nil || !fi.Mode().IsRegular() || fi.Size() > maxScript {
-		return false
+		return nothing
 	}
 	b, err := os.ReadFile(script)
 	if err != nil || !hasRunning.Match(b) {
-		return false
+		return nothing
 	}
 	// No input or output: nothing it leaves behind holds the report, or the
 	// SSH session, open.
@@ -65,17 +80,26 @@ func isStopped(ctx context.Context, home, script string) bool {
 		"PATH="+filepath.Join(home, ".local", "bin")+":/opt/homebrew/bin:/usr/local/bin:"+os.Getenv("PATH"))
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if c.Start() != nil {
-		return false
+		return unsure
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
 	select {
 	case err := <-done:
 		var exit *exec.ExitError
-		return errors.As(err, &exit) && exit.ExitCode() == stoppedCode
+		if !errors.As(err, &exit) {
+			return nothing
+		}
+		switch exit.ExitCode() {
+		case stoppedCode:
+			return down
+		case unsureCode, -1: // -1 is killed by a signal
+			return unsure
+		}
+		return nothing
 	case <-ctx.Done():
 		// The whole group, so that what it started goes too. Not waited for.
 		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-		return false
+		return unsure
 	}
 }

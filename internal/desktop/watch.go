@@ -306,7 +306,14 @@ func (s *Service) heard(m *machine, r *report.Report, projects map[string]string
 			m.updateFailed = false
 		}
 		last.ClaudeInstalled, last.ClaudeSignedIn = r.Claude.Installed, r.Claude.SignedIn
-		m.installed, m.stopped = r.Extensions, r.Stopped
+		// What could not tell this time is as it was last known.
+		stopped := slices.Clone(r.Stopped)
+		for _, name := range r.Unsure {
+			if slices.Contains(m.stopped, name) {
+				stopped = append(stopped, name)
+			}
+		}
+		m.installed, m.stopped = r.Extensions, stopped
 		last.Jobs = jobsOf(r.Jobs, projects)
 		last.Mode, last.MaintenanceUntil = "unprotected", nil
 		if st := r.Status; st != nil {
@@ -319,7 +326,7 @@ func (s *Service) heard(m *machine, r *report.Report, projects map[string]string
 		}
 		if takesJobs(last.Mode) { // what runs may be news again when it stops
 			for _, name := range r.Extensions {
-				if !slices.Contains(r.Stopped, name) {
+				if !slices.Contains(r.Stopped, name) && !slices.Contains(r.Unsure, name) {
 					delete(s.sent, stoppedID(m.alias, name))
 				}
 			}

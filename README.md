@@ -132,7 +132,7 @@ running() {
 }
 ```
 
-It succeeds when the software is up. `tentacles report` runs it every few seconds, so it must be quick, must only look and must never start anything. All of them together get 2 seconds; one that does not answer is killed and not counted as stopped. When it fails on a Mac that takes jobs, the app shows the software as stopped, and `check` is what should start it.
+It succeeds when the software is up. `tentacles report` runs it every few seconds, so it must be quick, must only look and must never start anything. All of them together get 2 seconds; one that does not answer in time is killed and reported as unsure, and the app keeps what it knew. When it fails on a Mac that takes jobs, the app shows the software as stopped, and `check` is what should start it.
 
 A Mac that got `orbstack` from an older version needs `tentacles extend orbstack` once more to get its `running()`.
 

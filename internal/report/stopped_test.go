@@ -39,6 +39,8 @@ func TestStoppedSoftware(t *testing.T) {
 	extension(t, home, "at-home", "running() { [ \"$HOME\" != '"+home+"' ]; }\n")
 	// Without running(), report never runs a script.
 	extension(t, home, "plain", "touch '"+marker+"'\ncheck() { false; }\n")
+	// Killed, itself or what it asked, so it could not tell.
+	extension(t, home, "cut-off", "running() { sh -c 'kill -9 $$'; }\n")
 	// These say nothing, so they are not called stopped.
 	extension(t, home, "broken", "running() {\n")
 	extension(t, home, "quits", "exit 1\nrunning() { false; }\n")
@@ -48,6 +50,9 @@ func TestStoppedSoftware(t *testing.T) {
 	if got := strings.Join(r.Stopped, " "); got != "at-home down exits" {
 		t.Errorf("stopped: %q", got)
 	}
+	if got := strings.Join(r.Unsure, " "); got != "cut-off dies" {
+		t.Errorf("unsure: %q", got)
+	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("ran a script with no running()")
 	}
@@ -55,7 +60,7 @@ func TestStoppedSoftware(t *testing.T) {
 
 func TestStoppedIsNeverNullAndOlderReportsParse(t *testing.T) {
 	r, _ := build(t, t.TempDir())
-	if b, _ := json.Marshal(r); !strings.Contains(string(b), `"stopped":[]`) {
+	if b, _ := json.Marshal(r); !strings.Contains(string(b), `"stopped":[]`) || !strings.Contains(string(b), `"unsure":[]`) {
 		t.Error(string(b))
 	}
 	var old report.Report
@@ -84,6 +89,9 @@ func TestRunningHasALimit(t *testing.T) {
 	r, took := build(t, home)
 	if got := strings.Join(r.Stopped, " "); got != "down leaves" {
 		t.Errorf("stopped: %q", got)
+	}
+	if got := strings.Join(r.Unsure, " "); got != "hangs-three hangs-too hangs" {
+		t.Errorf("unsure: %q", got)
 	}
 	// Three of them one after another would take 6 s.
 	if took < 2*time.Second || took > 4500*time.Millisecond {

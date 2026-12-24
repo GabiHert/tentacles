@@ -25,7 +25,9 @@ type Report struct {
 	Extensions  []string `json:"extensions"`
 	// Stopped are the installed extensions whose software is not running.
 	Stopped []string `json:"stopped"`
-	Claude  Claude   `json:"claude"`
+	// Unsure are those that could not tell, this time.
+	Unsure []string `json:"unsure"`
+	Claude Claude   `json:"claude"`
 }
 
 type Job struct {
@@ -65,7 +67,7 @@ type Source struct {
 
 // Build gathers the report on the borrowed Mac.
 func Build(src Source) (Report, error) {
-	r := Report{Version: src.Version, Jobs: []Job{}, Extensions: []string{}, Stopped: []string{}}
+	r := Report{Version: src.Version, Jobs: []Job{}, Extensions: []string{}, Stopped: []string{}, Unsure: []string{}}
 	var stops []Stop
 	if s, err := src.Status(); err != nil {
 		r.StatusError = err.Error()
@@ -93,7 +95,7 @@ func Build(src Source) (Report, error) {
 		}
 	}
 
-	r.Stopped = stopped(src.Home, scripts, r.Extensions)
+	r.Stopped, r.Unsure = stopped(src.Home, scripts, r.Extensions)
 
 	dirs := src.ClaudeDirs
 	if len(dirs) == 0 {
