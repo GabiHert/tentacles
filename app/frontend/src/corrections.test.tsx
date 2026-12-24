@@ -85,7 +85,7 @@ describe('a question ends with what it was about', () => {
     update.unmount();
 
     const install = win(one({ extensions: [extension('disk-limit', 'none')] }), { tab: 'extensions' });
-    await click('Install Disk limit');
+    await click('Install, Disk limit');
     await install.update(one({ extensions: [extension('disk-limit', 'ok')] }));
     gone();
   });
@@ -120,7 +120,7 @@ describe('popover', () => {
 });
 
 describe('busy', () => {
-  it('blames a job only when starting one', async () => {
+  it('gives the message of the app update', async () => {
     const s = state();
     popover({ ...s, app: { ...s.app, update: { state: 'new', latest: '0.5.1' } } }, { installUpdate: fail('busy', 'The app is still working on a Mac.') });
     await click('Update');
@@ -136,8 +136,8 @@ describe('busy', () => {
     lacks('A job is already running');
   });
 
-  it('still says a job is running when one cannot start', async () => {
-    win(one({ jobs: [] }), {}, { startJob: fail('busy', 'x') });
+  it('passes on that an older Mac is still running one', async () => {
+    win(one({ jobs: [] }), {}, { startJob: fail('busy', 'A job is already running on office.') });
     await click('New job');
     await type('Project folder', '~/code/api');
     await type('Command', 'make');

@@ -13,7 +13,6 @@ const win = (s: State, handlers: Record<string, (i: any) => unknown> = {}) => mo
 describe('jobs', () => {
   it('cancels, starts, cleans and brings files back', async () => {
     const w = win(base(), { startJob: () => ({ job: 'n1' }), pull: () => ({ folder: '~/code/api' }) });
-    disabled('New job');
     await click('Cancel job');
     await click('Cancel job', -1);
     expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'a1' }]);
@@ -139,8 +138,8 @@ describe('macs', () => {
     const w = win(base(idle()), { installExtension: never });
     await click('Extensions');
     expect(w.sent('checkExtensions')).toEqual([]);
-    await click('Check OrbStack now');
-    await click('Install Disk limit');
+    await click('Check now, OrbStack');
+    await click('Install, Disk limit');
     disabled('Continue');
     has('Needed on office to install Disk limit. Used once and never saved.');
     await type('Password', 'x');
@@ -149,7 +148,7 @@ describe('macs', () => {
     await w.update(base(idle() && office({ jobs: jobs('succeeded'), extensions: extensions('ok', 'ok', 'fails', 'installing') })));
     expect(screen.queryByRole('dialog')).toBeNull();
     has('Installing Disk limit');
-    await click('Install Claude Code again');
+    await click('Install again, Claude Code');
     expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
     await click('Cancel');
     expect(w.sent('checkExtensions').at(-1)).toEqual({ mac: 'office', name: 'orbstack' });
@@ -157,7 +156,7 @@ describe('macs', () => {
 
   it('keeps the password dialog for a wrong password, emptied', async () => {
     mount((st) => <Window state={st} initial={{ tab: 'extensions' }} />, base(idle()), { installExtension: fail('password') });
-    await click('Install Disk limit');
+    await click('Install, Disk limit');
     await type('Password', 'secret');
     await click('Continue');
     has('That password is not right for the user jobs.');
@@ -183,9 +182,9 @@ describe('macs', () => {
     has('No jobs yet');
     disabled('New job');
     await click('Extensions');
-    disabled('Install OrbStack');
+    disabled('Install, OrbStack');
     await w.update(state({ macs: [idle(), studio({ mode: 'maintenance' }), bedroom()] }));
-    await click('Install OrbStack');
+    await click('Install, OrbStack');
     await click('Cancel');
     await click('End maintenance');
     has('unsaved work');
@@ -265,7 +264,7 @@ describe('Claude and MCP', () => {
     has('connected to 1 app');
     await click(/^Claude and MCP/);
     has('Only you can');
-    await click('Connect Claude Desktop');
+    await click('Connect, Claude Desktop');
     has('other servers in it stay as they are');
     await click('Connect', -1);
     await w.update(claude({ desktop: 'restart' }));
@@ -276,28 +275,28 @@ describe('Claude and MCP', () => {
     has('connected to 2 apps');
     await click('Test');
     has('The MCP server answered with 3 Macs');
-    await click('Disconnect Claude Desktop');
+    await click('Disconnect, Claude Desktop');
     has('Removes only tentacles');
     await click('Disconnect', -1);
     has('Disconnected. Restart Claude Desktop to finish.');
     await w.update(claude());
-    await click('Disconnect Claude Code');
+    await click('Disconnect, Claude Code');
     await w.update(claude({ code: 'off' }));
     has('not connected');
-    await click('Connect Claude Code');
+    await click('Connect, Claude Code');
     has('Skill installed. New Claude Code sessions will use it.');
     await click('Show configuration');
     has('mcpServers');
     await click('Copy');
     has('Copied');
     await click('Close', 0);
-    await click('Sign in on studio');
+    await click('Sign in, studio');
     disabled('Sign in');
     await type('Token', 'x');
     await click('Sign in', -1);
     expect(w.sent('signIn')).toEqual([{ mac: 'studio', token: 'x' }]);
     has('Claude can now ask studio');
-    await click('Install Claude Code on office');
+    await click('Install, Claude Code on office');
     has('Software added to this Mac');
     expect(w.calls.map(([a]) => a).filter((a) => !['output', 'checkExtensions'].includes(a))).toEqual([
       'connectDesktop', 'restartDesktop', 'testDesktop', 'disconnectDesktop', 'disconnectCode', 'connectCode', 'copy', 'signIn',
@@ -306,7 +305,7 @@ describe('Claude and MCP', () => {
 
   it('refuses a bad token', async () => {
     mount((st) => <Window state={st} initial={{ view: 'claude' }} />, claude(), { signIn: fail('badtoken') });
-    await click('Sign in on studio');
+    await click('Sign in, studio');
     await type('Token', 'x');
     await click('Sign in', -1);
     has('Claude refused that token. Create another one and paste it whole.');
@@ -321,7 +320,7 @@ describe('Claude and MCP', () => {
     has('Connect Claude Desktop?');
     await click('Cancel');
     await w.update(claude({ desktop: 'missing' }));
-    await click('Look for Claude Desktop again');
+    await click('Look again, Claude Desktop');
     expect(w.calls.map(([a]) => a)).toEqual(['connectDesktop', 'showDesktopConfig', 'lookForClaude']);
     has('Not installed on your Mac');
   });

@@ -52,6 +52,7 @@
 .jobcard { padding: 16px 18px; }
 .job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .job-head > div { flex: 1 1 260px; min-width: 0; }
+.waiting .mac-row > div { min-width: 0; overflow-wrap: anywhere; }
 .job-head h2 { font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
 .job-head > div > div { color: var(--mute); font-size: 13px; }
 .job-head > div > div span { font-weight: 600; }

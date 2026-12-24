@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Job, State, Tab } from '../api';
+import type { State, Tab } from '../api';
 import { Setup, type SetupInitial } from '../setup/Setup';
 import { useCall } from '../shared/context';
 import { codeOf, errorText } from '../shared/errors';
+import { jobsOf, liveJobs, type QueueJob } from '../shared/jobs';
 import { look, tone } from '../shared/modes';
 import { Octo } from '../shared/Octo';
 import { stoppedOn, useStart } from '../shared/useStart';
 import { ClaudePage, linked, type ClaudeActions } from './claude';
 import { DialogView, isOver, useDialog, type DialogState } from './dialogs';
 import { Extensions } from './extensions';
-import { isRunning, JobCard, JobTable, Nothing } from './jobs';
+import { JobTable, LiveCard, Nothing, WaitingLines } from './jobs';
 import { Numbers } from './overview';
 import { Settings } from './settings';
-import { useOutput } from './useOutput';
 
 export interface WindowInitial {
   view?: State['show']['view'];
@@ -43,16 +43,23 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const starts = useStart(state.macs, (e, m) => setToast(errorText(e, { mac: m.alias, user: m.user })));
 
   const l = mac && look(mac, state);
-  const running = mac?.jobs.find(isRunning);
-  const selected: Job | undefined = mac && (tab === 'jobs' ? mac.jobs.find((j) => j.name === picked) ?? mac.jobs[0] : running ?? mac.jobs[0]);
-  const canRun = !!l?.runs && !running;
-  const shown = view === 'mac' && l?.live && (tab === 'overview' || tab === 'jobs') ? selected : undefined;
-  const output = useOutput(mac?.alias ?? '', shown);
+  const jobs = mac ? jobsOf(mac) : [];
+  const live = mac ? liveJobs(mac) : [];
+  const waiting = live.filter((j) => j.state === 'waiting');
+  const active = live.filter((j) => j.state !== 'waiting');
+  // The Jobs tab draws the chosen job; the Overview, each one under way, or
+  // else the newest one that had its turn.
+  const chosen = jobs.find((j) => j.name === picked) ?? jobs[0];
+  const cards = tab === 'jobs' ? (chosen ? [chosen] : [])
+    : active.length ? active : jobs.filter((j) => j.state !== 'waiting').slice(0, 1);
+  const lines = tab === 'overview' ? waiting : [];
+  // A running job no longer refuses one: it waits its turn.
+  const canRun = !!l?.runs;
   const dialogMac = state.macs.find((m) => m.alias === dialog?.mac);
   const dialogJob = dialogMac?.jobs.find((j) => j.name === dialog?.job);
 
   const password = (target: string, name = mac!.alias) => ask({ kind: 'password', mac: name, target, values: { pw: '' } });
-  const again = (name: string, job?: Job) => ask({ kind: 'newjob', mac: name, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
+  const again = (name: string, job?: QueueJob) => ask({ kind: 'newjob', mac: name, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
 
   useLayoutEffect(() => {
     if (dialog && isOver(dialog, dialogMac, state.now)) dialogs.shut();
@@ -75,7 +82,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
     if (show.job) setPicked(show.job);
     const target = state.macs.find((m) => m.alias === show.mac) ?? mac;
     if (show.dialog === 'repair' && target) password('repair', target.alias);
-    if (show.dialog === 'newjob' && target) again(target.alias, target.jobs.find((j) => j.name === show.job));
+    if (show.dialog === 'newjob' && target) again(target.alias, jobsOf(target).find((j) => j.name === show.job));
   }, [state.show.id]);
 
   // The password was accepted once the work it was for is under way.
@@ -219,20 +226,24 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
             <div className="panel">
               {tab === 'overview' && <Numbers mac={mac} live={l.live} />}
               {tab === 'jobs' && !l.live && <Nothing title="Jobs are on that Mac" text={`They show up here when ${mac.alias} answers.`} />}
-              {tab === 'jobs' && l.live && mac.jobs.length > 0 && <JobTable mac={mac} now={state.now} selected={selected!.name} pick={setPicked} />}
+              {tab === 'jobs' && l.live && chosen && <JobTable mac={mac} now={state.now} selected={chosen.name} pick={setPicked} />}
               {(tab === 'overview' || tab === 'jobs') && l.live && (
                 <>
-                  {selected ? (
-                    <JobCard
-                      job={selected}
+                  {cards.map((job) => (
+                    <LiveCard
+                      key={job.name}
+                      mac={mac.alias}
+                      job={job}
                       now={state.now}
-                      output={output}
                       canRun={canRun}
-                      cancel={() => ask({ kind: 'cancel', mac: mac.alias, job: selected.name })}
-                      pull={() => ask({ kind: 'pull', mac: mac.alias, job: selected.name, values: { path: 'dist' } })}
-                      again={() => again(mac.alias, selected)}
+                      cancelName={cards.length > 1 || lines.length ? `Cancel job, ${job.command}` : undefined}
+                      cancel={() => ask({ kind: 'cancel', mac: mac.alias, job: job.name })}
+                      pull={() => ask({ kind: 'pull', mac: mac.alias, job: job.name, values: { path: 'dist' } })}
+                      again={() => again(mac.alias, job)}
                     />
-                  ) : (
+                  ))}
+                  {lines.length > 0 && <WaitingLines jobs={lines} cancel={(job) => ask({ kind: 'cancel', mac: mac.alias, job })} />}
+                  {!cards.length && !lines.length && (
                     <Nothing title="No jobs yet" text={l.runs ? `Start one here, or ask Claude to run something on ${mac.alias}.` : 'You can send jobs when this Mac is working.'} />
                   )}
                 </>

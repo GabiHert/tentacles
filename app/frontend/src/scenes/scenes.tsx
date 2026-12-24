@@ -7,7 +7,7 @@ import { CallContext, type Call } from '../shared/context';
 import type { DialogState } from '../window/dialogs';
 import { Window, type WindowInitial } from '../window/Window';
 import { Controls } from './controls';
-import { at, bedroom, extensions, job, jobs, office, outputs, setup, state, stats, studio } from './data';
+import { at, bedroom, extensions, job, jobs, office, outputs, queued, setup, state, stats, studio } from './data';
 
 export interface Scene {
   name: string;
@@ -189,10 +189,31 @@ const setups: Scene[] = [
 
 export const scenes: Scene[] = [...popovers, ...windows, ...setups, scene('Controls', 1100, 460, state(), <Controls />)];
 
-// Additions to the design: software the guard stopped. No board to compare with.
+// Several jobs on one Mac.
+const first = test()[0]!;
+const second = job('b1', 'python train.py --epochs 20', 'classifier', 'running', 4);
+const waitingWhy = 'needs 2 GB of memory and 1 GB is free';
+const third = { ...queued('w1', 'waiting', waitingWhy, 3), command: 'go test -race ./...' };
+const held = { ...queued('p1', 'paused', 'memory is short', 9), command: 'docker build .' };
+const later = (name: string, command: string) => ({ ...queued(name, 'waiting', waitingWhy, 1), command });
+const queueOf = (list: Job[]) => office({ jobs: list, versionState: 'current', version: '0.5.0' });
+const two = queueOf([third, second, first]);
+const paused = queueOf([held, first]);
+const many = queueOf([later('w3', 'npm run lint'), later('w2', 'npm run build'), third, held, first]);
+const popQueue = (name: string, mac: ReturnType<typeof office>) => pop(name, popState(popOffice({ jobs: mac.jobs, versionState: 'current' })));
+
+// Additions to the design: the queue, and software the guard stopped. No board
+// to compare with.
 const stoppedOffice = office({ extensions: extensions('stopped', 'ok', 'ok', 'ok') });
 
 export const additions: Scene[] = [
+  overview('AddedWinQueue', two),
+  overview('AddedWinPaused', paused),
+  jobsTab('AddedWinMore', many, { job: 'w1' }),
+  overview('AddedWinWaits', two, { toast: `Job waiting on office: ${waitingWhy}` }),
+  popQueue('AddedPopQueue', two),
+  popQueue('AddedPopPaused', paused),
+  popQueue('AddedPopMore', many),
   overview('AddedWinStopped', stoppedOffice),
   extTab('AddedExtStopped', stoppedOffice),
   pop('AddedPopStopped', popState(popOffice({ extensions: stoppedOffice.extensions }))),

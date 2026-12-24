@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Actions, Job, Mac, State } from '../api';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Actions, Mac, State } from '../api';
 import { useCall } from '../shared/context';
 import { codeOf, errorText } from '../shared/errors';
 import { duration, percent, secondsBetween, size } from '../shared/format';
+import { canCancel, liveJobs, popoverJobs, type QueueJob } from '../shared/jobs';
 import { dotted, look, tone, type Look } from '../shared/modes';
 import { Octo } from '../shared/Octo';
 import { stoppedOn, useStart, type Start } from '../shared/useStart';
@@ -27,7 +28,7 @@ function stands({ kind, mac, job, told }: Question, state: State): boolean {
   const m = state.macs.find((x) => x.alias === mac);
   if (!m) return false;
   if (kind === 'resume') return m.mode === 'maintenance' && (!!told || !m.lidClosed);
-  return look(m, state).live && m.jobs[0]?.name === job && m.jobs[0]?.state === 'running';
+  return look(m, state).live && popoverJobs(m).some((j) => j.name === job && canCancel(j));
 }
 
 /** 420 to 640, following the content. */
@@ -41,7 +42,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
   const open = chosen ?? first?.alias;
   const [asked, setAsked] = useState<Question | undefined>(() => {
     const mac = state.macs.find((m) => m.alias === (initial.open ?? first?.alias));
-    return initial.confirm && mac ? { kind: initial.confirm, mac: mac.alias, job: mac.jobs[0]?.name } : undefined;
+    return initial.confirm && mac ? { kind: initial.confirm, mac: mac.alias, job: popoverJobs(mac)[0]?.name } : undefined;
   });
   // Dropped for good, so it cannot come back about something else.
   if (asked && !stands(asked, state)) setAsked(undefined);
@@ -161,7 +162,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
                     </span>
                     <span className="pill">{l.label}</span>
                   </button>
-                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={asked?.mac === mac.alias ? asked.kind : ''} setConfirm={(kind) => setAsked(kind ? { kind, mac: mac.alias, job: mac.jobs[0]?.name } : undefined)} run={run} resume={resume} starts={starts} retry={retrying.includes(mac.alias) ? undefined : () => retry(mac)} />}
+                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={asked?.mac === mac.alias ? asked : undefined} setConfirm={(kind, job) => setAsked(kind ? { kind, mac: mac.alias, job } : undefined)} run={run} resume={resume} starts={starts} retry={retrying.includes(mac.alias) ? undefined : () => retry(mac)} />}
                 </div>
               </div>
             );
@@ -176,14 +177,17 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
   );
 }
 
-function jobLine(job: Job, now: string): { text: string; color: string } {
+function jobLine(job: QueueJob, now: string): { text: string; color: string } {
   const going = job.state === 'running' || job.state === 'cancelling';
   const end = job.ended ?? (going ? now : undefined);
-  const time = end ? duration(secondsBetween(job.started, end)) : '';
+  const time = end && job.started ? duration(secondsBetween(job.started, end)) : '';
+  const why = job.why ? `: ${job.why}` : '';
   const took = (word: string) => (time ? ` ${word} ${time}` : '');
   switch (job.state) {
     case 'running': return { text: `${job.project}, running for ${time}`, color: 'c-mute' };
     case 'cancelling': return { text: 'Cancelling', color: 'c-mute' };
+    case 'paused': return { text: `${job.project}, paused${why}`, color: 'c-amber' };
+    case 'waiting': return { text: `${job.project}, waiting${why}`, color: 'c-mute' };
     case 'cancelled': return { text: `${job.project}, cancelled${took('after')}`, color: 'c-mute' };
     case 'succeeded': return { text: `${job.project}, succeeded${took('in')}`, color: 'c-ink' };
     case 'failed': return { text: `${job.project}, failed with exit code ${job.exitCode}`, color: 'c-amber' };
@@ -199,8 +203,8 @@ interface DetailsProps {
   mac: Mac;
   look: Look;
   now: string;
-  confirm: string;
-  setConfirm: (c: '' | 'cancel' | 'resume') => void;
+  confirm?: Question;
+  setConfirm: (c: '' | 'cancel' | 'resume', job?: string) => void;
   run: <K extends keyof Actions>(action: K, input: Actions[K]['in'], mac?: Mac) => void;
   resume: (mac: Mac) => void;
   starts: Start;
@@ -209,29 +213,32 @@ interface DetailsProps {
 }
 
 function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts, retry }: DetailsProps) {
-  const job = l.live ? mac.jobs[0] : undefined;
-  const busy = job?.state === 'running' || job?.state === 'cancelling';
+  const jobs = l.live ? popoverJobs(mac) : [];
+  const live = l.live ? liveJobs(mac) : [];
+  // A waiting job has no process for the lid to stop.
+  const busy = live.some((j) => j.state !== 'waiting');
+  const more = live.length - jobs.length;
+  // With several rows, each button says which job it is for.
+  const named = (word: string, job: QueueJob) => (jobs.length > 1 ? `${word}, ${job.command}` : undefined);
   const stats = l.live ? mac.stats : undefined;
   const show = (view: Actions['openWindow']['in']) => run('openWindow', view);
 
-  let box: ReactNode;
+  const cancelled = confirm?.kind === 'cancel' ? jobs.find((j) => j.name === confirm.job && canCancel(j)) : undefined;
   const asked =
-    confirm === 'cancel' && job?.state === 'running'
-      ? { text: 'Cancel this job? Its output is kept.', keep: 'Keep running', label: 'Cancel job', yes: () => run('cancelJob', { mac: mac.alias, job: job.name }, mac) }
-      : confirm === 'resume'
+    cancelled
+      ? { text: 'Cancel this job? Its output is kept.', keep: 'Keep running', label: 'Cancel job', yes: () => run('cancelJob', { mac: mac.alias, job: cancelled.name }, mac) }
+      : confirm?.kind === 'resume'
         ? { text: `Its lid is open. Ending maintenance closes the session of the user ${mac.user} there, with any unsaved work.`, keep: 'Not now', label: 'End it', yes: () => run('resume', { mac: mac.alias, confirmed: true }, mac) }
         : undefined;
-  if (asked) {
-    box = (
-      <div className="pop-confirm">
-        <span>{asked.text}</span>
-        <div>
-          <button type="button" className="btn" onClick={() => setConfirm('')}>{asked.keep}</button>
-          <button type="button" className="btn pri" onClick={() => { setConfirm(''); asked.yes(); }}>{asked.label}</button>
-        </div>
+  const box: ReactNode = asked && (
+    <div className="pop-confirm">
+      <span>{asked.text}</span>
+      <div>
+        <button type="button" className="btn" onClick={() => setConfirm('')}>{asked.keep}</button>
+        <button type="button" className="btn pri" onClick={() => { setConfirm(''); asked.yes(); }}>{asked.label}</button>
       </div>
-    );
-  }
+    </div>
+  );
 
   const act: { label: string; go?: () => void } | undefined =
     l.kind === 'maintenance' ? { label: 'End maintenance', go: () => (mac.lidClosed ? resume(mac) : setConfirm('resume')) }
@@ -266,17 +273,21 @@ function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts, 
           ))}
         </div>
       )}
-      {job && (
-        <div className="pop-job">
-          <div className="grow">
-            <div className="pop-cmd mono">{job.command}</div>
-            <div className={`pop-result ${jobLine(job, now).color}`}>{jobLine(job, now).text}</div>
+      {jobs.map((job) => (
+        <Fragment key={job.name}>
+          <div className="pop-job">
+            <div className="grow">
+              <div className="pop-cmd mono">{job.command}</div>
+              <div className={`pop-result ${jobLine(job, now).color}`}>{jobLine(job, now).text}</div>
+            </div>
+            {canCancel(job) && <button type="button" className="pop-link cancel" aria-label={named('Cancel', job)} onClick={() => setConfirm('cancel', job.name)}>Cancel</button>}
+            <button type="button" className="pop-link" aria-label={named('Output', job)} onClick={() => show({ view: 'mac', mac: mac.alias, tab: 'jobs', job: job.name })}>Output</button>
           </div>
-          {job.state === 'running' && <button type="button" className="pop-link cancel" onClick={() => setConfirm('cancel')}>Cancel</button>}
-          <button type="button" className="pop-link" onClick={() => show({ view: 'mac', mac: mac.alias, tab: 'jobs', job: job.name })}>Output</button>
-        </div>
-      )}
-      {box}
+          {cancelled?.name === job.name && box}
+        </Fragment>
+      ))}
+      {more > 0 && <button type="button" className="pop-link pop-more" onClick={() => show({ view: 'mac', mac: mac.alias, tab: 'jobs' })}>and {more} more</button>}
+      {!cancelled && box}
       {note && !broken && <div className="pop-note">{note}</div>}
       {note && broken && (
         <div className="pop-note pop-broken">

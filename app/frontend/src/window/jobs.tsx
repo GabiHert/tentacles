@@ -1,14 +1,16 @@
 import { useId, useLayoutEffect, useRef } from 'react';
-import type { Job, Mac } from '../api';
+import type { Mac } from '../api';
 import { duration, secondsBetween } from '../shared/format';
-
-export const isRunning = (job: Job) => job.state === 'running' || job.state === 'cancelling';
+import { canCancel, isLive, jobsOf, type QueueJob } from '../shared/jobs';
+import { useOutput } from './useOutput';
 
 /** How a job went, in the words of the card and the table. */
-export function outcome(job: Job): { result: string; color: string; before: string } {
+export function outcome(job: QueueJob): { result: string; color: string; before: string } {
   switch (job.state) {
     case 'running': return { result: 'Running', color: 'c-coral', before: 'for' };
     case 'cancelling': return { result: 'Cancelling', color: 'c-mute', before: 'after' };
+    case 'paused': return { result: 'Paused', color: 'c-amber', before: 'after' };
+    case 'waiting': return { result: 'Waiting', color: 'c-mute', before: '' };
     case 'cancelled': return { result: 'Cancelled', color: 'c-mute', before: 'after' };
     case 'succeeded': return { result: 'Succeeded', color: 'c-ink', before: 'in' };
     case 'failed': return { result: `Failed, exit code ${job.exitCode}`, color: 'c-amber', before: 'after' };
@@ -19,10 +21,10 @@ export function outcome(job: Job): { result: string; color: string; before: stri
   }
 }
 
-/** Empty when the job stopped and nothing says when. */
-function took(job: Job, now: string): string {
-  const end = job.ended ?? (isRunning(job) ? now : undefined);
-  return end ? duration(secondsBetween(job.started, end)) : '';
+/** Empty while it waits, or when it stopped and nothing says when. */
+function took(job: QueueJob, now: string): string {
+  const end = job.ended ?? (isLive(job) ? now : undefined);
+  return end && job.started ? duration(secondsBetween(job.started, end)) : '';
 }
 
 export function Nothing({ title, text }: { title: string; text: string }) {
@@ -52,38 +54,64 @@ function Log({ text, label }: { text: string; label: string }) {
 }
 
 interface CardProps {
-  job: Job;
+  job: QueueJob;
   now: string;
   output: string;
   canRun: boolean;
   cancel: () => void;
   pull: () => void;
   again: () => void;
+  /** Set when there are several cards, so their buttons differ. */
+  cancelName?: string;
 }
 
-export function JobCard({ job, now, output, canRun, cancel, pull, again }: CardProps) {
+export function JobCard({ job, now, output, canRun, cancel, pull, again, cancelName }: CardProps) {
   const id = useId();
   const { result, color, before } = outcome(job);
   const time = took(job, now);
+  const held = job.state === 'paused' || job.state === 'waiting';
   return (
     <section className="card jobcard">
       <div className="job-head">
         <div>
           <h2 className="mono" id={id}>{job.command}</h2>
           <div>
-            {job.project}, <span className={color}>{result}</span>{time && ` ${before} ${time}`}
+            {job.project}, <span className={color}>{result}</span>{held ? job.why && `: ${job.why}` : time && ` ${before} ${time}`}
           </div>
         </div>
-        {job.state === 'running' && <button type="button" className="btn" onClick={cancel}>Cancel job</button>}
+        {canCancel(job) && <button type="button" className="btn" aria-label={cancelName} onClick={cancel}>Cancel job</button>}
         {job.state === 'cancelling' && <button type="button" className="btn" disabled>Cancelling</button>}
-        {!isRunning(job) && (
+        {!isLive(job) && (
           <>
             <button type="button" className="btn" onClick={pull}>Bring files back</button>
             <button type="button" className="btn" disabled={!canRun} onClick={again}>Run again</button>
           </>
         )}
       </div>
-      <Log key={job.name} label={id} text={output || (isRunning(job) ? 'Waiting for output' : '')} />
+      {job.state !== 'waiting' && <Log key={job.name} label={id} text={output || (isLive(job) ? 'Waiting for output' : '')} />}
+    </section>
+  );
+}
+
+/** A card with the output of its job, read while the card is on screen. */
+export function LiveCard({ mac, ...card }: Omit<CardProps, 'output'> & { mac: string }) {
+  const output = useOutput(mac, card.job.state === 'waiting' ? undefined : card.job);
+  return <JobCard {...card} output={output} />;
+}
+
+/** One line for each job waiting its turn. */
+export function WaitingLines({ jobs, cancel }: { jobs: QueueJob[]; cancel: (job: string) => void }) {
+  return (
+    <section className="card waiting">
+      {jobs.map((job) => (
+        <div className="mac-row" key={job.name}>
+          <div>
+            <div className="mono">{job.command}</div>
+            <div>{job.project}, waiting{job.why && `: ${job.why}`}</div>
+          </div>
+          <button type="button" className="btn" aria-label={`Cancel, ${job.command}`} onClick={() => cancel(job.name)}>Cancel</button>
+        </div>
+      ))}
     </section>
   );
 }
@@ -108,7 +136,7 @@ export function JobTable({ mac, now, selected, pick }: TableProps) {
           </tr>
         </thead>
         <tbody>
-          {mac.jobs.map((job) => {
+          {jobsOf(mac).map((job) => {
             const { result, color } = outcome(job);
             return (
               <tr key={job.name} className={job.name === selected ? 'on' : undefined}>

@@ -1,0 +1,189 @@
+// Several jobs on one Mac: what runs, what is paused and what waits its turn.
+import { act, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import type { Job, State } from './api';
+import { Popover } from './popover/Popover';
+import { job, office, queued, state, studio } from './scenes/data';
+import { additions, scenes } from './scenes/scenes';
+import { click, fail, has, lacks, mount, text, type } from './test/harness';
+import { Window, type WindowInitial } from './window/Window';
+
+const run = (name: string, minutes = 5) => job(name, `cmd-${name}`, 'api', 'running', minutes);
+const paused = (name: string) => queued(name, 'paused', 'memory is short');
+const waits = (name: string, at = 1) => queued(name, 'waiting', 'needs 2 GB of memory and 1 GB is free', at);
+const done = (name: string) => job(name, `cmd-${name}`, 'api', 'succeeded', 5);
+const one = (jobs: Job[], more = {}) => state({ macs: [office({ jobs, versionState: 'current', version: '0.5.0', ...more }), studio()] });
+const popover = (s: State, handlers = {}) => mount((x) => <Popover state={x} />, s, handlers);
+const win = (s: State, initial: WindowInitial = {}, handlers = {}) => mount((x) => <Window state={x} initial={initial} />, s, { output: ({ job: j }: { job: string }) => ({ text: `output of ${j}` }), ...handlers });
+const button = (name: string) => screen.queryByRole('button', { name }) as HTMLButtonElement | null;
+const commands = () => [...document.querySelectorAll('.pop-cmd')].map((e) => e.textContent);
+
+describe('popover', () => {
+  it('lists running, then paused, then waiting in the order they queued, three at most', async () => {
+    const p = popover(one([waits('w2', 1), waits('w1', 9), paused('p'), done('d'), run('r1'), run('r2')]));
+    expect(commands()).toEqual(['cmd-r1', 'cmd-r2', 'cmd-p']);
+    has('and 2 more');
+    await click('and 2 more');
+    expect(p.sent('openWindow')).toEqual([{ view: 'mac', mac: 'office', tab: 'jobs' }]);
+  });
+
+  it('words a paused and a waiting job with why', () => {
+    popover(one([paused('p'), waits('w')]));
+    has('api, paused: memory is short');
+    has('api, waiting: needs 2 GB of memory and 1 GB is free');
+    lacks('NaN');
+  });
+
+  it('cancels the job of the row, after asking', async () => {
+    const p = popover(one([run('r1'), waits('w')]));
+    await click('Cancel, cmd-w');
+    has('Cancel this job? Its output is kept.');
+    await click('Cancel job');
+    expect(p.sent('cancelJob')).toEqual([{ mac: 'office', job: 'w' }]);
+    await click('Output, cmd-r1');
+    expect(p.sent('openWindow')).toEqual([{ view: 'mac', mac: 'office', tab: 'jobs', job: 'r1' }]);
+  });
+
+  it('keeps the question while a waiting job starts, and drops it when the job ends', async () => {
+    const p = popover(one([waits('w'), run('r')]));
+    await click('Cancel, cmd-w');
+    await p.update(one([run('w'), run('r')]));
+    has('Cancel this job?');
+    await p.update(one([done('w'), run('r')]));
+    lacks('Cancel this job?');
+  });
+
+  it('looks as before with one live job, and shows it though a newer one is finished', () => {
+    popover(one([done('d'), run('r')]));
+    expect(commands()).toEqual(['cmd-r']);
+    expect(button('Cancel')).toBeTruthy();
+    expect(button('Output')).toBeTruthy();
+    lacks('more');
+  });
+});
+
+describe('overview', () => {
+  const overview = () => one([waits('w'), paused('p'), run('r'), done('d')]);
+
+  it('draws a card for each running or paused job, each with its output', async () => {
+    const w = win(overview());
+    await act(async () => {});
+    expect([...document.querySelectorAll('.jobcard h2')].map((e) => e.textContent)).toEqual(['cmd-r', 'cmd-p']);
+    has('output of r');
+    has('output of p');
+    has('api, Paused: memory is short');
+    expect(w.sent('output').map((i) => i.job).sort()).toEqual(['p', 'r']);
+  });
+
+  it('gives each waiting job a line with why and Cancel', async () => {
+    const w = win(overview());
+    has('api, waiting: needs 2 GB of memory and 1 GB is free');
+    await click('Cancel, cmd-w');
+    has('Cancel this job?');
+    await click('Cancel job', -1);
+    expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'w' }]);
+  });
+
+  it('names the buttons of each card with its job', async () => {
+    const w = win(overview());
+    await click('Cancel job, cmd-p');
+    await click('Cancel job', -1);
+    expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'p' }]);
+  });
+
+  it('keeps the newest finished card when jobs only wait', () => {
+    win(one([waits('w'), done('d')]));
+    expect([...document.querySelectorAll('.jobcard h2')].map((e) => e.textContent)).toEqual(['cmd-d']);
+    lacks('No jobs yet');
+  });
+
+  it('shows only the waiting lines when nothing else is there', () => {
+    win(one([waits('w')]));
+    expect(document.querySelector('.jobcard')).toBeNull();
+    lacks('No jobs yet');
+    has('cmd-w');
+  });
+
+  it('takes a new job while one runs', async () => {
+    const w = win(one([run('r')]), {}, { startJob: () => ({ job: 'n', state: 'running' }) });
+    await click('New job');
+    await type('Project folder', '~/code/api');
+    await type('Command', 'make');
+    await click('Start job');
+    expect(w.sent('startJob')).toHaveLength(1);
+    has('Job started on office');
+  });
+
+  it('says when the new job has to wait, and why', async () => {
+    win(one([run('r')]), {}, { startJob: () => ({ job: 'n', state: 'waiting', why: 'needs 2 GB of memory and 1 GB is free' }) });
+    await click('New job');
+    await type('Project folder', '~/code/api');
+    await type('Command', 'make');
+    await click('Start job');
+    has('Job waiting on office: needs 2 GB of memory and 1 GB is free');
+    lacks('Job started');
+  });
+
+  it('shows the message that came with a busy answer', async () => {
+    win(one([]), {}, { startJob: fail('busy', 'The app is about to restart with a new version.') });
+    await click('New job');
+    await type('Project folder', '~/code/api');
+    await type('Command', 'make');
+    await click('Start job');
+    has('The app is about to restart with a new version.');
+    lacks('A job is already running');
+  });
+});
+
+describe('jobs tab', () => {
+  it('says Running, Paused and Waiting, and why under the chosen command', async () => {
+    win(one([waits('w'), paused('p'), run('r')]), { tab: 'jobs' });
+    expect([...document.querySelectorAll('tbody td:nth-child(3)')].map((e) => e.textContent)).toEqual(['Waiting', 'Paused', 'Running']);
+    expect([...document.querySelectorAll('tbody td:nth-child(4)')].map((e) => e.textContent)).toEqual(['', '12 min', '5 min']);
+    has('api, Waiting: needs 2 GB of memory and 1 GB is free');
+    expect(screen.queryByRole('log')).toBeNull();
+    await click('cmd-p');
+    has('api, Paused: memory is short');
+    expect(button('Cancel job')).toBeTruthy();
+    expect(button('Bring files back')).toBeNull();
+    lacks('NaN');
+  });
+
+  it('cancels a waiting job from its card', async () => {
+    const w = win(one([waits('w')]), { tab: 'jobs' });
+    await click('Cancel job');
+    await click('Cancel job', -1);
+    expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'w' }]);
+    expect(w.sent('output')).toEqual([]);
+  });
+});
+
+describe('scenes of the queue', () => {
+  const words: Record<string, string> = {
+    AddedWinQueue: 'waiting: needs 2 GB of memory and 1 GB is free',
+    AddedWinPaused: 'Paused: memory is short',
+    AddedPopQueue: 'waiting: needs 2 GB',
+    AddedPopPaused: 'paused: memory is short',
+    AddedPopMore: 'and 2 more',
+    AddedWinMore: 'Waiting',
+    AddedWinWaits: 'Job waiting on office: needs 2 GB',
+  };
+
+  it.each(Object.entries(words))('%s draws what it is named for', async (name, expected) => {
+    const scene = additions.find((s) => s.name === name)!;
+    render(scene.render());
+    await act(async () => {});
+    expect(text()).toContain(expected);
+  });
+});
+
+describe('accessible names', () => {
+  it.each([...scenes, ...additions])('start with the words on the button in $name', async (scene) => {
+    const { container } = render(scene.render());
+    await act(async () => {});
+    for (const b of container.querySelectorAll('button[aria-label]')) {
+      const seen = b.textContent!.trim();
+      if (seen) expect(b.getAttribute('aria-label')!.startsWith(seen), `"${b.getAttribute('aria-label')}" for "${seen}"`).toBe(true);
+    }
+  });
+});

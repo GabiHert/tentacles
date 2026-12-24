@@ -28,7 +28,18 @@ export const outputs: Record<string, string> = {
   a3: 'ok    api/store   1.204s\n--- FAIL: TestLogin (0.02s)\n    login_test.go:41: got 401, want 200\nFAIL  api/login   0.318s',
   a4: 'epoch 1  loss 0.942\nepoch 2  loss 0.610',
   a5: 'naming to docker.io/library/api',
+  b1: 'epoch 1  loss 0.942\nepoch 2  loss 0.610',
+  p1: '#8 [build 3/6] RUN npm ci',
 };
+
+/** A paused or a waiting job. A waiting one has not started. */
+export function queued(name: string, held: 'paused' | 'waiting', why: string, minutes = 12): Job {
+  const waiting = held === 'waiting';
+  return {
+    name, command: `cmd-${name}`, project: 'api', state: held, why, exitCode: 0,
+    started: waiting ? '' : ago(minutes), queued: ago(minutes), folder: '~/code/api',
+  } as unknown as Job;
+}
 
 export const jobs = (first: JobState = 'running', cause?: Job['cause']): Job[] => [
   job('a1', 'npm ci && npm test', 'my-project', first, 12, { cause }),

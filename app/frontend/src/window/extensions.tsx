@@ -9,12 +9,8 @@ import { Nothing } from './jobs';
 
 export const extensionTitle = (mac: Mac | undefined, name: string) => mac?.extensions.find((e) => e.name === name)?.title ?? name;
 
-/** The button's name with its row, since every row has the same words. */
-const named = (action: string, title: string) =>
-  action === 'Check now' ? `Check ${title} now`
-  : action === 'Install' ? `Install ${title}`
-  : action === 'Install again' ? `Install ${title} again`
-  : `Start ${title} again`;
+/** The words on the button, then its row, since every row has the same words. */
+const named = (action: string, title: string) => `${action}, ${title}`;
 
 const how: Record<Extension['state'], { label: string; color: string; action: string; busy?: boolean }> = {
   unknown: { label: 'Not checked yet', color: 'c-mute', action: 'Check now' },

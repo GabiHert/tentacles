@@ -34,6 +34,7 @@
 .pop-name, .pop-result, .pop-note { overflow-wrap: anywhere; }
 .pop-link { padding: 0; border: 0; background: none; color: var(--coral); font: 600 13px/1.45 var(--ui); cursor: pointer; }
 .pop-link.cancel { min-height: 30px; padding: 0 2px; line-height: normal; }
+.pop-more { align-self: flex-start; }
 .pop-confirm { padding: 10px 12px; border-radius: 10px; background: var(--dark); display: flex; flex-direction: column; gap: 8px; }
 .pop-confirm > span { font-size: 13px; }
 .pop-confirm > div, .pop-buttons { display: flex; gap: 8px; }

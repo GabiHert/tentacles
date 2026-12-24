@@ -4,6 +4,7 @@ import type { Actions, Job, Mac, State } from '../api';
 import { useCall } from '../shared/context';
 import { Dialog } from '../shared/Dialog';
 import { codeOf, errorText } from '../shared/errors';
+import { canCancel, jobsOf } from '../shared/jobs';
 import { look } from '../shared/modes';
 import { extensionTitle } from './extensions';
 
@@ -43,10 +44,10 @@ interface Send<K extends keyof Actions> {
 export function isOver(d: DialogState, mac: Mac | undefined, now: string): boolean {
   if (!d.mac) return false;
   if (!mac) return true;
-  const job = mac.jobs.find((j) => j.name === d.job);
+  const job = jobsOf(mac).find((j) => j.name === d.job);
   const live = look(mac, { now }).live;
   switch (d.kind) {
-    case 'cancel': return job?.state !== 'running';
+    case 'cancel': return !job || !canCancel(job);
     case 'pull': return !job;
     case 'clean': return !live || !mac.jobs.length;
     case 'resume': return mac.mode !== 'maintenance' || (!d.told && mac.lidClosed);
@@ -161,8 +162,13 @@ export function DialogView({ dialogs, state, mac, job, toast, started }: Props) 
             action: 'startJob',
             input: { mac: alias, folder: v.folder!, command: v.cmd! },
             busy: `Copying ${project} to ${alias}`,
-            words: (e) => (codeOf(e) === 'connection' ? 'The connection dropped while copying. Nothing was started.' : errorText(e, { mac: alias, user, starting: true })),
-            done: (r) => { started(r.job); toast(`Job started on ${alias}`); },
+            words: (e) => (codeOf(e) === 'connection' ? 'The connection dropped while copying. Nothing was started.' : errorText(e, { mac: alias, user })),
+            done: (r) => {
+              // The queue's answer says whether it had to wait, and why.
+              const { state: turn, why } = r as { state?: string; why?: string };
+              started(r.job);
+              toast(turn === 'waiting' ? `Job waiting on ${alias}${why ? `: ${why}` : ''}` : `Job started on ${alias}`);
+            },
           }),
         };
       }

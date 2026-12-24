@@ -20,10 +20,10 @@ describe('software the guard stopped', () => {
     const w = win(one({ extensions: software('stopped') }), { tab: 'extensions' }, { checkExtensions: never });
     has('Stopped');
     expect(w.sent('checkExtensions')).toEqual([]);
-    await click('Start OrbStack again');
+    await click('Start again, OrbStack');
     expect(w.sent('checkExtensions')).toEqual([{ mac: 'office', name: 'orbstack' }]);
     has('Starting');
-    expect(button('Start OrbStack again')!.disabled).toBe(true);
+    expect(button('Start again, OrbStack')!.disabled).toBe(true);
     await w.update(one({ extensions: software('checking') }));
     has('Starting');
     lacks('Checking');
@@ -136,18 +136,18 @@ describe('ending maintenance', () => {
 describe('names a screen reader can tell apart', () => {
   it('names each extension button with its extension, and shows the same words', async () => {
     win(one({ extensions: [extension('orbstack', 'ok'), extension('disk-limit', 'none'), extension('claude-code', 'fails')] }), { tab: 'extensions' });
-    expect(button('Check OrbStack now')!.textContent).toBe('Check now');
-    expect(button('Install Disk limit')!.textContent).toBe('Install');
-    expect(button('Install Claude Code again')!.textContent).toBe('Install again');
+    expect(button('Check now, OrbStack')!.textContent).toBe('Check now');
+    expect(button('Install, Disk limit')!.textContent).toBe('Install');
+    expect(button('Install again, Claude Code')!.textContent).toBe('Install again');
   });
 
   it('names each button of the Claude page with its row', () => {
     const s = state();
     win({ ...s, claude: { ...s.claude, desktop: 'off', code: 'off' } }, { view: 'claude' });
-    expect(button('Connect Claude Desktop')!.textContent).toBe('Connect');
-    expect(button('Connect Claude Code')!.textContent).toBe('Connect');
-    expect(button('Sign in on studio')!.textContent).toBe('Sign in');
-    expect(button('Install Claude Code on office')!.textContent).toBe('Install');
+    expect(button('Connect, Claude Desktop')!.textContent).toBe('Connect');
+    expect(button('Connect, Claude Code')!.textContent).toBe('Connect');
+    expect(button('Sign in, studio')!.textContent).toBe('Sign in');
+    expect(button('Install, Claude Code on office')!.textContent).toBe('Install');
   });
 
   const all = [...scenes, ...additions].filter((s) => s.name !== 'Controls');
@@ -169,8 +169,9 @@ describe('scenes added to the design', () => {
   };
 
   it('draws the three places of stopped software', async () => {
-    expect(additions.map((s) => s.name).sort()).toEqual(Object.keys(words).sort());
-    for (const scene of additions) {
+    const drawn = additions.filter((s) => s.name in words);
+    expect(drawn).toHaveLength(3);
+    for (const scene of drawn) {
       const { container, unmount } = render(scene.render());
       await act(async () => {});
       expect(container.textContent).toContain(words[scene.name]);

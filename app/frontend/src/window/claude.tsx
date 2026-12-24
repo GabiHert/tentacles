@@ -13,8 +13,7 @@ interface App {
 }
 
 /** Both apps may offer these, so their names say which. */
-const rowName = (label: string, app: string) =>
-  label === 'Connect' || label === 'Disconnect' ? `${label} ${app}` : label === 'Look again' ? `Look for ${app} again` : undefined;
+const rowName = (label: string, app: string) => (['Connect', 'Disconnect', 'Look again'].includes(label) ? `${label}, ${app}` : undefined);
 
 /** How many of Claude's apps can use the Macs. */
 export function linked({ claude }: State): string {
@@ -67,9 +66,9 @@ function code(state: State, a: ClaudeActions): App {
 function there(mac: Mac, now: string, a: ClaudeActions): { text: string; button?: Button } {
   const { claudeInstalled: has, claudeSignedIn: signed } = mac;
   if (!look(mac, { now }).live) return { text: 'Shows up when that Mac answers' };
-  if (!has) return { text: signed ? 'Signed in, but Claude Code is not working there' : 'Claude Code is not installed there', button: { label: 'Install', name: `Install Claude Code on ${mac.alias}`, go: () => a.install(mac.alias) } };
+  if (!has) return { text: signed ? 'Signed in, but Claude Code is not working there' : 'Claude Code is not installed there', button: { label: 'Install', name: `Install, Claude Code on ${mac.alias}`, go: () => a.install(mac.alias) } };
   if (signed) return { text: 'Signed in' };
-  return { text: 'Installed, not signed in', button: { label: 'Sign in', name: `Sign in on ${mac.alias}`, go: () => a.signIn(mac.alias) } };
+  return { text: 'Installed, not signed in', button: { label: 'Sign in', name: `Sign in, ${mac.alias}`, go: () => a.signIn(mac.alias) } };
 }
 
 export function ClaudePage({ state, actions }: { state: State; actions: ClaudeActions }) {
