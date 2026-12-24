@@ -227,6 +227,9 @@ func (s *Service) claim(m *machine, job string) (release func(), err error) {
 	if s.update.handed && (job == "install" || job == "update") {
 		return nil, errUpdating
 	}
+	if s.update.handed && job == "start" {
+		return nil, fail("busy", "The app is about to restart with a new version.")
+	}
 	m.job = job
 	return func() {
 		s.mu.Lock()

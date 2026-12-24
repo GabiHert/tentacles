@@ -125,3 +125,20 @@ func TestAnUpdateGivesUpAfterADay(t *testing.T) {
 		t.Error(r.update.handedOver(), r.update.started())
 	}
 }
+
+// The app quits 1.5 s after the hand over: a job started now would be cut.
+func TestNoJobStartsOnceTheAppIsBeingReplaced(t *testing.T) {
+	r, arrive := downloading(t)
+	arrive()
+	r.add("office", pretend())
+	r.start()
+	r.handed()
+	r.mode("office", "working")
+	e := r.call("startJob", m{"mac": "office", "folder": t.TempDir(), "command": "npm test"}, nil)
+	if e == nil || e.Code != "busy" || e.Message != "The app is about to restart with a new version." {
+		t.Errorf("%+v", e)
+	}
+	if r.w.Count("rsync", "jobs@") != 0 {
+		t.Error("the project was copied")
+	}
+}
