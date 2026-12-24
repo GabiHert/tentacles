@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,6 +59,20 @@ type Job struct {
 	PIDStart   int64     `json:"pid_start,omitempty"`
 	Tree       []Member  `json:"tree,omitempty"`
 	Tries      int       `json:"tries,omitempty"`
+	// Image makes it a container job; Engine is the docker-compatible command
+	// that runs it, which the extension Extension supplied.
+	Image     string `json:"image,omitempty"`
+	Engine    string `json:"engine,omitempty"`
+	Extension string `json:"extension,omitempty"`
+	Keep      bool   `json:"keep,omitempty"`  // its container stays until "clean"
+	Asked     int64  `json:"asked,omitempty"` // the memory the person gave, if any
+	Cap       int64  `json:"cap,omitempty"`   // the container's memory limit
+	Disk      int64  `json:"disk,omitempty"`  // written outside /app
+	NeedDisk  int64  `json:"need_disk,omitempty"`
+	OOM       bool   `json:"oom,omitempty"`
+	Tidied    bool   `json:"tidied,omitempty"` // its container is gone
+	// Lost is when a job was found over with nobody having seen it end.
+	Lost time.Time `json:"lost,omitzero"`
 	// Cancelling is true while a running job is being asked to stop.
 	Cancelling bool `json:"-"`
 	legacy     bool // run by the version before this one
@@ -95,6 +110,8 @@ type Store struct {
 	frozen map[string]time.Time
 	// seen are the jobs the dispatcher has looked at before.
 	seen map[string]bool
+	// engine is what the dispatcher keeps of the container software.
+	engine *engineState
 }
 
 func (s Store) machine() Machine {
@@ -323,18 +340,20 @@ func (s Store) abandoned(j Job) bool {
 }
 
 // newJob makes the folder of a job and names it. The lock is held.
-func (s Store) newJob(project string, taken map[string]bool) (Job, error) {
+func (s Store) newJob(project string, taken, names map[string]bool) (Job, error) {
 	now := time.Now()
 	j := Job{Project: project, State: stateCopying, Created: now, Folder: "projects/" + project}
 	stem := project + "-" + now.Format("0102-150405")
 	j.Name = stem
 	for n := 2; ; n++ {
-		err := os.Mkdir(s.jobDir(j.Name), 0o700)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, fs.ErrExist) {
-			return j, err
+		if !names[j.Name] { // a container already bears it
+			err := os.Mkdir(s.jobDir(j.Name), 0o700)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, fs.ErrExist) {
+				return j, err
+			}
 		}
 		j.Name = fmt.Sprintf("%s-%d", stem, n)
 	}
@@ -372,6 +391,10 @@ func (s Store) ownFolder(j *Job) error {
 // Reserve names a new job and gives it the folder to send its files to: the
 // project's own, or a copy of it while another job may be using that one.
 func (s Store) Reserve(project string) (Job, error) {
+	return s.reserve(project, nil, nil, nil)
+}
+
+func (s Store) reserve(project string, names, busy map[string]bool, mark func(*Job)) (Job, error) {
 	if !validName.MatchString(project) {
 		return Job{}, errors.New("invalid project name")
 	}
@@ -384,16 +407,22 @@ func (s Store) Reserve(project string) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
-	taken := map[string]bool{}
+	taken := maps.Clone(busy)
+	if taken == nil {
+		taken = map[string]bool{}
+	}
 	for _, j := range all {
 		// One cancelled during its upload is still written to.
 		if (j.live() || s.uploading(j)) && !s.abandoned(j) {
 			taken[j.Folder] = true
 		}
 	}
-	j, err := s.newJob(project, taken)
+	j, err := s.newJob(project, taken, names)
 	if err != nil {
 		return j, err
+	}
+	if mark != nil {
+		mark(&j)
 	}
 	return j, s.save(j)
 }
@@ -421,13 +450,21 @@ func (s Store) Forget(name string) error {
 	return s.drop(j)
 }
 
-// queueWait is how long Queue waits to say whether the job began.
-const queueWait = 10 * time.Second
+// queueWait is how long Queue waits to say whether the job began, and
+// startWait how long one who asked to wait does: an image may have to be
+// downloaded first.
+const (
+	queueWait = 10 * time.Second
+	startWait = 20 * time.Minute
+)
 
 // CheckMemory refuses a job that asks for what this Mac cannot give. 0 asks
 // for nothing.
 func (s Store) CheckMemory(memory int64) error {
-	usable := jobsMemory(s.machine().Memory(), 0)
+	return checkMemory(memory, jobsMemory(s.machine().Memory(), 0))
+}
+
+func checkMemory(memory, usable int64) error {
 	switch {
 	case memory < 0, memory > 0 && memory < 64<<20:
 		return errors.New("a job needs at least 0.07 GB of memory")
@@ -437,28 +474,51 @@ func (s Store) CheckMemory(memory int64) error {
 	return nil
 }
 
+// Options are what a job may be queued with, besides its command.
+type Options struct {
+	Keep bool // a container job's container stays until "clean"
+	// Wait waits until a container job's command starts, and fails when it
+	// cannot.
+	Wait bool
+}
+
 // Queue puts a reserved job in line and answers when it runs, or why it
 // waits. memory is what the person asked for, in bytes, or 0.
-func (s Store) Queue(name string, command []string, memory int64) (Job, error) {
+func (s Store) Queue(name string, command []string, memory int64, options ...Options) (Job, error) {
+	var o Options
+	if len(options) > 0 {
+		o = options[0]
+	}
 	if len(command) == 0 {
 		return Job{}, errors.New("a command is required")
 	}
-	if err := s.CheckMemory(memory); err != nil {
+	reserved, err := s.load(name)
+	if err != nil {
 		return Job{}, err
 	}
 	usable := jobsMemory(s.machine().Memory(), 0)
+	if reserved.Image != "" {
+		usable = s.boxRoom(reserved) // containers have less than the Mac
+	}
+	if err := checkMemory(memory, usable); err != nil {
+		return Job{}, err
+	}
 	var cancelled bool
-	err := s.change(name, func(j *Job) error {
+	err = s.change(name, func(j *Job) error {
 		if j.State != stateCopying {
 			return errors.New("the job is already in line")
 		}
 		if cancelled = s.cancelled(name); cancelled {
-			j.State, j.Result, j.Ended = stateEnded, "cancelled", time.Now()
+			j.State, j.Result, j.Ended, j.Tidied = stateEnded, "cancelled", time.Now(), true
 			return nil
 		}
-		j.Command, j.State, j.Queued = command, stateWaiting, time.Now()
-		if j.NeedMemory = memory; memory == 0 {
-			j.NeedMemory = s.expect(*j, firstMemory(usable))
+		j.Command, j.State, j.Queued, j.Keep = command, stateWaiting, time.Now(), o.Keep
+		need, disk := s.expect(*j, firstMemory(usable))
+		if memory > 0 {
+			need, j.Asked = memory, memory
+		}
+		if j.NeedMemory = need; j.Image != "" {
+			j.NeedDisk = disk
 		}
 		return nil
 	})
@@ -473,11 +533,23 @@ func (s Store) Queue(name string, command []string, memory int64) (Job, error) {
 	if err := s.kick(); err != nil && s.Err != nil {
 		fmt.Fprintln(s.Err, "tentacles:", err)
 	}
-	for end := time.Now().Add(queueWait); ; time.Sleep(50 * time.Millisecond) {
+	wait := queueWait
+	if o.Wait && reserved.Image != "" {
+		wait = startWait
+	}
+	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
 		j, err := s.get(name)
-		if err != nil || j.State != stateWaiting || j.Why != "" || time.Now().After(end) {
+		if err != nil {
 			return j, err
 		}
+		pending := j.State == stateWaiting && j.Why == "" || o.Wait && j.State == stateStarting && j.Image != ""
+		if pending && time.Now().Before(end) {
+			continue
+		}
+		if why, failed := strings.CutPrefix(j.Result, "failed: "); o.Wait && failed && j.Started.IsZero() {
+			return j, fmt.Errorf("%s could not start: %s", name, why)
+		}
+		return j, nil
 	}
 }
 
@@ -514,12 +586,12 @@ func (s Store) Start(project string, command []string) (string, error) {
 	if name, err := s.anyLive(); err != nil || name != "" {
 		return "", cmp.Or(err, error(busyError(name)))
 	}
-	j, err := s.newJob(project, nil)
+	j, err := s.newJob(project, nil, nil)
 	if err != nil {
 		return "", err
 	}
 	j.Command, j.Queued = command, j.Created
-	j.NeedMemory = s.expect(j, firstMemory(jobsMemory(s.machine().Memory(), 0)))
+	j.NeedMemory, _ = s.expect(j, firstMemory(jobsMemory(s.machine().Memory(), 0)))
 	if err := s.spawn(&j); err != nil {
 		return "", err
 	}
@@ -615,6 +687,10 @@ func (j Job) status() string {
 		return "waiting: " + j.Why
 	case j.Paused:
 		return "paused: " + j.Why
+	case j.State == stateStarting && j.Why != "":
+		return "starting: " + j.Why
+	case j.OOM:
+		return j.Result + ", out of memory"
 	}
 	return j.Result
 }
@@ -652,7 +728,13 @@ func (s Store) Print(w io.Writer) error {
 		return err
 	}
 	t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(t, "JOB\tSTATE\tSTARTED\tCOMMAND")
+	// The image has a column only when some job has one.
+	images := slices.ContainsFunc(all, func(j Job) bool { return j.Image != "" })
+	head := "JOB\tSTATE\tSTARTED\tCOMMAND"
+	if images {
+		head += "\tIMAGE"
+	}
+	fmt.Fprintln(t, head)
 	oneLine := strings.NewReplacer("\n", " ", "\t", " ")
 	for _, j := range all {
 		cmd := strings.Join(j.Command, " ")
@@ -663,7 +745,11 @@ func (s Store) Print(w io.Writer) error {
 		if !j.Started.IsZero() {
 			started = j.Started.Format("Jan 2 15:04")
 		}
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\n", j.Name, j.status(), started, oneLine.Replace(cmd))
+		line := fmt.Sprintf("%s\t%s\t%s\t%s", j.Name, oneLine.Replace(j.status()), started, oneLine.Replace(cmd))
+		if images {
+			line += "\t" + j.Image
+		}
+		fmt.Fprintln(t, line)
 	}
 	return t.Flush()
 }
@@ -693,6 +779,9 @@ func (s Store) Cancel(name string, grace time.Duration) error {
 	if err != nil || j.State == stateEnded || j.State == stateCopying {
 		return cmp.Or(err, unwritten)
 	}
+	if j.Image != "" && j.State == stateRunning {
+		cancelContainer(j)
+	}
 	s.signal(name, syscall.SIGCONT) // a paused one would not hear
 	s.signal(name, syscall.SIGTERM)
 	over := func() bool {
@@ -706,6 +795,9 @@ func (s Store) Cancel(name string, grace time.Duration) error {
 		s.signal(name, syscall.SIGCONT) // in case it was paused just now
 	}
 	s.kill(name)
+	if j.Image != "" {
+		cancelContainer(j)
+	}
 	return unwritten
 }
 
@@ -749,12 +841,16 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	var failed error
+	// Containers first: a job whose container stays keeps its files.
+	stuck, older, failed := s.dropContainers(all)
 	busy := map[string]bool{}
+	starting := false
 	for _, j := range all {
+		starting = starting || j.State == stateStarting
 		switch {
 		case j.live() && !s.abandoned(j):
 			busy[j.Project] = true
+		case stuck[j.Name]:
 		case s.uploading(j):
 			// Cancelled, and its sender long gone: the place is given back.
 			if fi, err := os.Stat(s.cancelPath(j.Name)); err == nil && time.Since(fi.ModTime()) > time.Hour {
@@ -762,9 +858,20 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 			}
 		case !projects && j.Copy && !j.Started.IsZero():
 			kept++
+			if j.Image != "" && !j.Tidied {
+				failed = errors.Join(failed, s.markTidied(j.Name))
+			}
 		default:
 			failed = errors.Join(failed, s.drop(j))
 		}
+	}
+	if sup, ok := s.supplier(); ok && !starting { // an image on its way stays
+		if said, err := (&docker{bin: sup.Bin}).prune(); err == nil && said != "" && s.Err != nil {
+			fmt.Fprintln(s.Err, said)
+		}
+	}
+	if older > 0 && s.Err != nil {
+		fmt.Fprintf(s.Err, "%d container(s) of an older version were left alone\n", older)
 	}
 	unknown, err := s.sweep()
 	failed = errors.Join(failed, err)
@@ -855,6 +962,7 @@ func (s Store) Folder(project, name string) (folder, job, warning string, err er
 // past is what earlier runs that succeeded took.
 type past struct {
 	Memory int64     `json:"memory"`
+	Disk   int64     `json:"disk,omitempty"`
 	At     time.Time `json:"at"`
 }
 
@@ -866,33 +974,47 @@ func (s Store) history() map[string]past {
 	return h
 }
 
-// keys go from this very command to the project in general.
+// keys go from this very command to the project in general. A container job
+// is another thing with each image.
 func keys(j Job) [2]string {
-	sum := sha256.Sum256([]byte(strings.Join(j.Command, "\x00")))
-	return [2]string{j.Project + "|" + fmt.Sprintf("%x", sum[:8]), j.Project}
+	command, project := strings.Join(j.Command, "\x00"), j.Project
+	if j.Image != "" {
+		command, project = j.Image+"\x00"+command, j.Project+"|"+j.Image
+	}
+	sum := sha256.Sum256([]byte(command))
+	return [2]string{j.Project + "|" + fmt.Sprintf("%x", sum[:8]), project}
 }
 
-func (s Store) expect(j Job, first int64) int64 {
+// What a container job that never ran is expected to write and to download.
+const (
+	firstDisk  = 500_000_000
+	firstImage = 2_000_000_000
+)
+
+func (s Store) expect(j Job, first int64) (memory, disk int64) {
 	h := s.history()
 	for _, k := range keys(j) {
 		if p, ok := h[k]; ok {
-			return max(128<<20, p.Memory+p.Memory/5)
+			return max(128<<20, p.Memory+p.Memory/5), max(50_000_000, p.Disk+p.Disk/5)
 		}
 	}
-	return first
+	return first, firstDisk
 }
 
 // learn remembers what a finished job took. One that failed or was cut may
-// have been far from its peak. The lock is held.
+// have been far from its peak, unless it ran out of memory. The lock is held.
 func (s Store) learn(j Job) {
-	if j.Result != "succeeded" || j.PeakMemory == 0 {
+	if j.Result != "succeeded" && !j.OOM || j.PeakMemory == 0 {
 		return
 	}
 	h, now := s.history(), time.Now()
 	for i, k := range keys(j) {
-		p := past{Memory: j.PeakMemory, At: now}
+		p := past{Memory: j.PeakMemory, Disk: j.Disk, At: now}
+		if j.OOM { // it wanted more than it got
+			p.Memory = max(p.Memory, j.Cap) * 3 / 2
+		}
 		if i == 1 { // the general one covers the largest
-			p.Memory = max(p.Memory, h[k].Memory)
+			p.Memory, p.Disk = max(p.Memory, h[k].Memory), max(p.Disk, h[k].Disk)
 		}
 		h[k] = p
 	}
@@ -902,4 +1024,13 @@ func (s Store) learn(j Job) {
 		}
 	}
 	_ = writeJSON(filepath.Join(s.Dir, "history.json"), h)
+}
+
+func (s Store) markTidied(name string) error {
+	j, err := s.load(name) // the lock is held
+	if err != nil {
+		return err
+	}
+	j.Tidied = true
+	return s.save(j)
 }

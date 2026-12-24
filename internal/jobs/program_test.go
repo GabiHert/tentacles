@@ -20,6 +20,11 @@ import (
 func TestMain(m *testing.M) {
 	// The race detector makes each process wait a second to exit.
 	os.Setenv("GORACE", "atexit_sleep_ms=0")
+	if filepath.Base(os.Args[0]) == "docker" {
+		fakeDocker(filepath.Dir(os.Args[0]), os.Args[1:])
+		return
+	}
+	engineWait = 2 * time.Second
 	if len(os.Args) > 2 {
 		switch s := testStore(os.Args[2]); os.Args[1] {
 		case "supervise":

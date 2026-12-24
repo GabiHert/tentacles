@@ -57,6 +57,8 @@ func (s Store) Run(name string) error {
 			x.State, x.Result, x.Started, x.Ended = stateEnded, "cancelled", time.Time{}, time.Now()
 		case !may: // the job goes back to its place in line
 			x.State, x.Started, x.Why = stateWaiting, time.Time{}, stoppedWhy
+		case x.Image != "": // still starting: its image may have to come first
+			j = *x
 		default:
 			// Said before the command starts: from here on it is never run again.
 			x.State = stateRunning
@@ -64,6 +66,9 @@ func (s Store) Run(name string) error {
 		j = *x
 		return nil
 	})
+	if err == nil && j.State == stateStarting && j.Image != "" {
+		return s.runContainer(j)
+	}
 	if err != nil || j.State != stateRunning {
 		return err
 	}
@@ -163,7 +168,7 @@ func (s Store) Revive() error {
 // RunDispatcher looks after the jobs until none runs or waits. Only one does at
 // a time.
 func (s Store) RunDispatcher() error {
-	s.frozen, s.seen = map[string]time.Time{}, map[string]bool{}
+	s.frozen, s.seen, s.engine = map[string]time.Time{}, map[string]bool{}, &engineState{}
 	for {
 		if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 			return err
@@ -236,7 +241,13 @@ func (s Store) reconcile() error {
 			err = errors.Join(err, s.save(j))
 		case j.State == stateRunning && !alive: // its supervisor died
 			// Killed before it is called ended: nothing runs uncounted.
-			s.kill(j.Name)
+			// A container is not among this Mac's processes: the tidying that
+			// follows kills one that was left running.
+			if j.Image == "" {
+				s.kill(j.Name)
+			} else {
+				j.Lost = time.Now()
+			}
 			j.State, j.Paused, j.Why, j.Ended = stateEnded, false, "", time.Time{}
 			if s.cancelled(j.Name) {
 				j.Result = "cancelled"
@@ -262,6 +273,9 @@ func (s Store) tick() (more bool, err error) {
 	if err != nil {
 		return true, err
 	}
+	if s.engine == nil {
+		s.engine = &engineState{}
+	}
 	var jobs []*Job
 	for _, j := range all {
 		if j.live() && j.State != stateCopying {
@@ -272,7 +286,7 @@ func (s Store) tick() (more bool, err error) {
 		}
 	}
 	if len(jobs) == 0 {
-		return false, nil
+		return false, s.tidy(nil, all, false)
 	}
 	m := s.machine()
 	// With the lid open nothing starts or resumes.
@@ -295,7 +309,7 @@ func (s Store) tick() (more bool, err error) {
 	r := room{DiskFree: free, CPUs: m.CPUs(), Pressed: m.Pressed(), Used: map[string]int64{}}
 	counted := map[int]bool{}
 	for _, j := range jobs {
-		if j.State != stateRunning && j.State != stateStarting {
+		if j.Image != "" || j.State != stateRunning && j.State != stateStarting {
 			continue
 		}
 		var tree []Member
@@ -326,7 +340,14 @@ func (s Store) tick() (more bool, err error) {
 		}
 	}
 	r.Memory = jobsMemory(m.Memory(), outside)
-	return true, errors.Join(err, s.apply(decide(jobs, r, time.Now()), jobs, free))
+	engine, answers := s.look(jobs, &r)
+	p := decide(jobs, r, time.Now())
+	err = errors.Join(err, s.apply(p, jobs, free, engine))
+	// Nothing is tidied while the software does not answer.
+	if answers || engine == nil {
+		err = errors.Join(err, s.tidy(engine, all, p.Reclaim))
+	}
+	return true, err
 }
 
 // note remembers the processes of a job and the most it took.
@@ -351,35 +372,80 @@ func (s Store) wait(name, why string) error {
 	})
 }
 
-func (s Store) apply(p plan, jobs []*Job, free int64) (err error) {
-	if j := p.Pause; j != nil && !s.cancelled(j.Name) {
-		why := "there was not enough memory for all; it goes on by itself"
-		if free < diskShort {
-			why = "the jobs' disk is almost full; it goes on by itself when there is room"
+const (
+	noMemoryWhy = "there was not enough memory for all; it goes on by itself"
+	nearWhy     = "it came near its memory limit; it goes on by itself when another job ends"
+	noDiskWhy   = "the jobs' disk is almost full; it goes on by itself when there is room"
+)
+
+func (s Store) apply(p plan, jobs []*Job, free int64, engine *docker) (err error) {
+	// Smaller limits first, so that the sum never goes over.
+	limited := slices.DeleteFunc(slices.Clone(jobs), func(j *Job) bool {
+		_, ok := p.Caps[j.Name]
+		return !ok || j.State != stateRunning
+	})
+	slices.SortStableFunc(limited, func(a, b *Job) int {
+		return cmp.Compare(p.Caps[a.Name]-a.Cap, p.Caps[b.Name]-b.Cap)
+	})
+	for _, j := range limited {
+		limit := p.Caps[j.Name]
+		if e := engine.limit(j.Name, limit); e != nil {
+			err = errors.Join(err, e)
+			continue
+		}
+		err = errors.Join(err, s.change(j.Name, func(x *Job) error { x.Cap = limit; return nil }))
+	}
+	pause := p.Pause
+	if pause != nil && s.cancelled(pause.Name) {
+		pause = nil
+	}
+	if pause != nil && pause.Image != "" {
+		if e := engine.pause(pause.Name); e != nil {
+			err, pause = errors.Join(err, e), nil
+		}
+	}
+	if j := pause; j != nil {
+		why := noMemoryWhy
+		if p.Near {
+			why = nearWhy
+		} else if free < diskShort {
+			why = noDiskWhy
 		}
 		// Stopped first: a disk that takes no writes is when this matters most.
-		s.stop(j.Name)
+		if j.Image == "" {
+			s.stop(j.Name)
+		}
 		j.Paused = true
-		err = s.change(j.Name, func(x *Job) error {
+		werr := s.change(j.Name, func(x *Job) error {
 			if x.State == stateRunning {
 				x.Paused, x.Why, x.PausedAt = true, why, time.Now()
 			}
 			return nil
 		})
-		if err != nil && s.frozen != nil {
+		if werr != nil && s.frozen != nil {
 			s.frozen[j.Name] = time.Now()
 		}
+		err = errors.Join(err, werr)
 	}
 	for _, j := range jobs {
 		// What started since. Never one being cancelled: it must hear that.
-		if j.Paused && j != p.Resume && !s.cancelled(j.Name) {
+		if j.Image == "" && j.Paused && j != p.Resume && !s.cancelled(j.Name) {
 			s.stop(j.Name)
 		}
 	}
 	if j := p.Resume; j != nil {
-		processes := s.tree(j.Name)
+		var processes map[int]Process
+		if j.Image == "" {
+			processes = s.tree(j.Name)
+		}
 		// The guard is asked right before anything starts or goes on.
-		if s.machine().MayRun() {
+		may := s.machine().MayRun()
+		if may && j.Image != "" {
+			if e := engine.resume(j.Name); e != nil {
+				err, may = errors.Join(err, e), false
+			}
+		}
+		if may {
 			for pid := range processes {
 				_ = syscall.Kill(pid, syscall.SIGCONT)
 			}
@@ -391,7 +457,7 @@ func (s Store) apply(p plan, jobs []*Job, free int64) (err error) {
 		if !s.machine().MayRun() {
 			break
 		}
-		err = errors.Join(err, s.begin(j.Name))
+		err = errors.Join(err, s.begin(j.Name, p.Caps[j.Name]))
 	}
 	for _, j := range jobs {
 		if j.State == stateWaiting && j.Why != "" {
@@ -401,8 +467,8 @@ func (s Store) apply(p plan, jobs []*Job, free int64) (err error) {
 	return err
 }
 
-// begin starts a waiting job.
-func (s Store) begin(name string) error {
+// begin starts a waiting job; limit is a container's memory limit.
+func (s Store) begin(name string, limit int64) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
@@ -412,5 +478,6 @@ func (s Store) begin(name string) error {
 	if err != nil || j.State != stateWaiting || s.cancelled(name) {
 		return err
 	}
+	j.Cap = limit
 	return s.spawn(&j)
 }

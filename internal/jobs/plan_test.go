@@ -280,15 +280,15 @@ func TestLearnsWhatARunThatSucceededTook(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	j := Job{Project: "p", Command: []string{"a"}, PeakMemory: 1000 * mib, Result: "succeeded"}
 	s.learn(j)
-	if m := s.expect(j, 1); m != 1200*mib {
+	if m, _ := s.expect(j, 1); m != 1200*mib {
 		t.Error(m / mib)
 	}
-	if m := s.expect(Job{Project: "p", Command: []string{"b"}}, 1); m != 1200*mib {
+	if m, _ := s.expect(Job{Project: "p", Command: []string{"b"}}, 1); m != 1200*mib {
 		t.Error("a new command starts from its project", m/mib)
 	}
 	j.PeakMemory, j.Result = 20*mib, "failed (exit code 1)"
 	s.learn(j)
-	if m := s.expect(j, 1); m != 1200*mib {
+	if m, _ := s.expect(j, 1); m != 1200*mib {
 		t.Error("a run that failed taught something", m/mib)
 	}
 }

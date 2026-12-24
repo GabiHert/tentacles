@@ -139,7 +139,7 @@ func TestTheGuardIsAskedRightBeforeAResume(t *testing.T) {
 	j, pid := h.pretend("p-1", func(j *Job) { j.Paused = true })
 	h.pauseIt(pid)
 	h.Machine = lidOpens{testMac{dir: h.dir}, new(bool)}
-	if err := h.apply(plan{Resume: &j}, []*Job{&j}, 50e9); err != nil {
+	if err := h.apply(plan{Resume: &j}, []*Job{&j}, 50e9, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !stopped(pid) {
@@ -154,14 +154,14 @@ func TestACancelledJobIsNotStoppedAgain(t *testing.T) {
 	if err := os.WriteFile(h.cancelPath(j.Name), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.apply(plan{}, []*Job{&j}, 50e9); err != nil {
+	if err := h.apply(plan{}, []*Job{&j}, 50e9, nil); err != nil {
 		t.Fatal(err)
 	}
 	if stopped(pid) {
 		t.Error("stopped again")
 	}
 	j.Paused = false
-	h.apply(plan{Pause: &j}, []*Job{&j}, 50e9)
+	h.apply(plan{Pause: &j}, []*Job{&j}, 50e9, nil)
 	if stopped(pid) {
 		t.Error("paused")
 	}
@@ -175,7 +175,7 @@ func TestPauseAndCancelActWithADiskThatTakesNoWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.frozen = map[string]time.Time{}
-	if err := h.apply(plan{Pause: &j}, []*Job{&j}, 1e8); err == nil {
+	if err := h.apply(plan{Pause: &j}, []*Job{&j}, 1e8, nil); err == nil {
 		t.Error("nothing about the write")
 	}
 	if !stopped(pid) {
