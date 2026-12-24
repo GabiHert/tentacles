@@ -59,8 +59,10 @@ type Deps struct {
 type Updater interface {
 	Status() UpdateStatus
 	Check(context.Context) (UpdateStatus, error)
-	// Start downloads, verifies and installs in the background.
-	Start() error
+	// Start downloads, verifies and installs in the background. ready is
+	// called with the new app verified: it returns when the running one may
+	// be replaced, or why it may not.
+	Start(ready func() error) error
 }
 
 // UpdateStatus is where the updater is.

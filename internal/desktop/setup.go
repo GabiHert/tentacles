@@ -147,6 +147,8 @@ func (s *Service) setupConnect(in struct{ Address, Alias string }) error {
 func (s *Service) begin(steps ...string) (*setupRun, error) {
 	r := s.setup
 	switch {
+	case s.update.handed:
+		return nil, errUpdating
 	case r == nil || r.view == nil:
 		return nil, fail("failed", "Start again: no Mac is being added.")
 	case r.busy:

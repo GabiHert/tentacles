@@ -5,10 +5,16 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
-const checkEvery = 6 * time.Hour
+const (
+	checkEvery = 6 * time.Hour
+	updateWait = 24 * time.Hour // for the app to have nothing under way
+)
+
+var errUpdating = fail("busy", "The app is about to restart to update. Try again in a moment.")
 
 // updates is guarded by Service.mu.
 type updates struct {
@@ -20,6 +26,7 @@ type updates struct {
 	looked    time.Time
 	checkedAt *time.Time
 	tried     string // the release already installed by itself, or tried
+	handed    bool   // to the installer: the app quits now
 }
 
 func (u updates) view() Update {
@@ -45,6 +52,9 @@ func (s *Service) followUpdate() {
 	if s.d.Updater != nil {
 		s.update.status = s.d.Updater.Status()
 	}
+	if s.update.status.State == "failed" {
+		s.update.handed = false // the installer did not start
+	}
 }
 
 // checkDue looks for a release now and then, and installs it when nobody
@@ -62,10 +72,49 @@ func (s *Service) checkDue() {
 		!s.visible && s.acting == 0 && s.setup == nil {
 		u.tried = u.status.Latest
 		s.spawn(func() {
-			if err := s.d.Updater.Start(); err != nil {
+			if err := s.d.Updater.Start(func() error { return s.handOver(false) }); err != nil {
 				s.d.Log("update: %v", err)
 			}
 		})
+	}
+}
+
+// setupUnderWay reports whether quitting would cut a setup off. mu is held.
+func (s *Service) setupUnderWay() bool {
+	return s.setup != nil && (s.setup.busy || s.setup.password != nil)
+}
+
+// handOver returns once replacing the app would interrupt nothing: no action
+// and no setup, and for an update nobody asked for, no window or popover. From
+// then on nothing is installed on a Mac. The updater calls it.
+func (s *Service) handOver(asked bool) error {
+	until := s.d.Now().Add(updateWait).Round(0) // the clock, which runs in sleep
+	t := time.NewTicker(s.d.Tick)
+	defer t.Stop()
+	for {
+		visible := false
+		if !asked {
+			v, ok := s.askVisible()
+			if !ok {
+				return s.ctx.Err()
+			}
+			visible = v
+		}
+		if s.d.Now().After(until) {
+			return errors.New("The app stayed in use for a day, so the update was left for later")
+		}
+		s.mu.Lock()
+		if !s.closed && !visible && s.acting == 0 && !s.setupUnderWay() {
+			s.update.handed = true
+			s.mu.Unlock()
+			return nil
+		}
+		s.mu.Unlock()
+		select {
+		case <-s.ctx.Done():
+			return s.ctx.Err()
+		case <-t.C:
+		}
 	}
 }
 

@@ -34,7 +34,8 @@ func (u *updater) Check(context.Context) (desktop.UpdateStatus, error) {
 	return u.Status(), nil
 }
 
-func (u *updater) Start() error {
+// Start replaces nothing, so it never asks whether the app may be replaced.
+func (u *updater) Start(func() error) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.started = time.Now()

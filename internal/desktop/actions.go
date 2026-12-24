@@ -211,6 +211,9 @@ func (s *Service) claim(m *machine, job string) (release func(), err error) {
 	if m.job != "" || job == "clean" && m.pulls > 0 {
 		return nil, errBusyMac
 	}
+	if s.update.handed && (job == "install" || job == "update") {
+		return nil, errUpdating
+	}
 	m.job = job
 	return func() {
 		s.mu.Lock()
@@ -670,7 +673,7 @@ func (s *Service) installUpdate(none) error {
 	if busy {
 		return fail("busy", "The app is still working on a Mac. Update when that is done.")
 	}
-	if err := s.d.Updater.Start(); err != nil {
+	if err := s.d.Updater.Start(func() error { return s.handOver(true) }); err != nil {
 		return err
 	}
 	s.look()

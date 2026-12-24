@@ -241,7 +241,9 @@ func (s *Service) installedApp() (string, bool) {
 }
 
 // Start checks that an update is safe, then checks, downloads, verifies and installs in the background.
-func (s *Service) Start() error {
+// ready, when set, is called with the new app verified: it returns when the running one may be
+// replaced, or why it may not.
+func (s *Service) Start(ready func() error) error {
 	s.mu.Lock()
 	if s.busy {
 		s.mu.Unlock()
@@ -261,7 +263,7 @@ func (s *Service) Start() error {
 	s.lines, s.kind = []string{}, ""
 	s.setStateLocked("checking", "")
 	s.mu.Unlock()
-	go s.run(inst)
+	go s.run(inst, ready)
 	return nil
 }
 
@@ -286,7 +288,7 @@ func (s *Service) preflight() (string, error) {
 	return inst, nil
 }
 
-func (s *Service) run(installed string) {
+func (s *Service) run(installed string, ready func() error) {
 	s.out("Checking the releases of " + s.gh.Repo + " on GitHub")
 	st, err := s.Check(context.Background())
 	if err != nil {
@@ -305,6 +307,16 @@ func (s *Service) run(installed string) {
 		_ = os.RemoveAll(s.stagedApp())
 		s.fail(err, strings.TrimSuffix(err.Error(), ".")+"."+s.unchanged())
 		return
+	}
+
+	if ready != nil {
+		if err := ready(); err != nil {
+			_ = os.RemoveAll(staged)
+			s.fail(err, strings.TrimSuffix(err.Error(), ".")+"."+s.unchanged())
+			return
+		}
+		now := time.Now()
+		_ = os.Chtimes(staged, now, now) // it may have waited for hours
 	}
 
 	s.setState("installing", s.d.AppName+" quits now and reopens when the new version is in place.")

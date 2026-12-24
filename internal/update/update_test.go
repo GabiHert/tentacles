@@ -224,7 +224,7 @@ func TestFailuresHaveAKind(t *testing.T) {
 				srv.Close()
 			}
 			s.busy = true
-			s.run(installed)
+			s.run(installed, nil)
 			if st := s.Status(); st.State != "failed" || st.Error != c.want {
 				t.Fatalf("status = %s %q: %s", st.State, st.Error, st.Message)
 			}

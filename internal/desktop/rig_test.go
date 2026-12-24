@@ -306,6 +306,10 @@ type fakeUpdater struct {
 	checks  int
 	starts  int
 	refused error
+	// download, when set, holds the release back until it is closed.
+	download chan struct{}
+	handed   int // how often the installer got the new app
+	gaveUp   error
 }
 
 func (f *fakeUpdater) Status() UpdateStatus { f.mu.Lock(); defer f.mu.Unlock(); return f.status }
@@ -317,21 +321,39 @@ func (f *fakeUpdater) Check(context.Context) (UpdateStatus, error) {
 		return f.status, f.err
 	}
 	if f.next != (UpdateStatus{}) {
+		under := f.status.State
 		f.status = f.next
+		if under == "downloading" {
+			f.status.State = under // as the updater does: a check ends no run
+		}
 	}
 	return f.status, nil
 }
-func (f *fakeUpdater) Start() error {
+func (f *fakeUpdater) Start(ready func() error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.refused != nil {
 		return f.refused
 	}
 	f.starts++
-	f.status.State = "downloading"
+	f.status.State, f.status.Error = "downloading", ""
+	go func(download chan struct{}) {
+		if download != nil {
+			<-download
+		}
+		err := ready()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if err != nil {
+			f.status.State, f.status.Error, f.gaveUp = "failed", "other", err
+			return
+		}
+		f.handed++
+	}(f.download)
 	return nil
 }
-func (f *fakeUpdater) started() int { f.mu.Lock(); defer f.mu.Unlock(); return f.starts }
+func (f *fakeUpdater) handedOver() int { f.mu.Lock(); defer f.mu.Unlock(); return f.handed }
+func (f *fakeUpdater) started() int    { f.mu.Lock(); defer f.mu.Unlock(); return f.starts }
 
 type fakeClaude struct {
 	mu            sync.Mutex
