@@ -36,6 +36,9 @@ type Stats struct {
 	MemoryHistory []float64 `json:"memory_history"`
 }
 
+// MaxStops is how many stops the daemon keeps.
+const MaxStops = 20
+
 // Stop is a time the daemon stopped the jobs.
 type Stop struct {
 	At    time.Time `json:"at"`

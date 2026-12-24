@@ -26,7 +26,7 @@ const (
 	maxFailures = 3
 	// SampleInterval is how often the Mac's load is measured.
 	SampleInterval = 5 * time.Second
-	maxStops       = 20
+	maxStops       = report.MaxStops
 )
 
 // System is everything the daemon does to the Mac.

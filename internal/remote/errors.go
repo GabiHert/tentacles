@@ -16,6 +16,7 @@ var (
 	ErrNotInstalled = errors.New("tentacles is not installed on that Mac")
 	ErrBusy         = errors.New("a job is already running on that Mac")
 	ErrBlocked      = errors.New("that Mac cannot take jobs now")
+	ErrKeyOnly      = errors.New("that Mac answered, but it only lets in keys it already knows")
 	ErrPassword     = errors.New("wrong password")
 	ErrNotAdmin     = errors.New("that user is not an administrator of the Mac")
 	ErrMissingPath  = errors.New("there is no such file or folder on that Mac")

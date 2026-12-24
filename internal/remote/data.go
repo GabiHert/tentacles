@@ -71,6 +71,13 @@ func (r Client) forwarded(ctx context.Context, script string) (string, error) {
 func (r Client) Report(ctx context.Context) (*report.Report, error) {
 	out, stderr, err := r.capture(ctx, tentaclesBin+" report")
 	if err != nil {
+		// Killed by us: its exit code says nothing about the Mac.
+		switch ctx.Err() {
+		case context.DeadlineExceeded:
+			return nil, failure(ErrNoAnswer, lastLine(stderr))
+		case context.Canceled:
+			return nil, ctx.Err()
+		}
 		var e *Error
 		if errors.As(err, &e) && strings.Contains(stderr, "unknown command: report") {
 			e.Kind, e.text = ErrTooOld, ErrTooOld.Error()
@@ -120,23 +127,30 @@ func (r Client) startJob(ctx context.Context, cmd []string) (name, stderr string
 	if err != nil {
 		return "", "", err
 	}
-	if _, stderr, err = r.capture(ctx, job("ready", project)); err != nil {
-		return "", stderr, err
+	// Warnings are kept from every step, also from those that work.
+	var warnings strings.Builder
+	_, said, err := r.capture(ctx, job("ready", project))
+	warnings.WriteString(said)
+	if err != nil {
+		return "", warnings.String(), err
 	}
 	args, err := uploadArgs(dir, string(r.Host)+":"+home+"/projects/"+project+"/")
 	if err != nil {
 		return "", "", err
 	}
-	if stderr, err = rsync(ctx, args); err != nil {
-		return "", stderr, fmt.Errorf("copying the project failed: %w", err)
-	}
-	out, stderr, err := r.capture(ctx, job("start", append([]string{project}, cmd...)...))
+	said, err = rsync(ctx, args)
+	warnings.WriteString(said)
 	if err != nil {
-		return "", stderr, err
+		return "", warnings.String(), fmt.Errorf("copying the project failed: %w", err)
+	}
+	out, said, err := r.capture(ctx, job("start", append([]string{project}, cmd...)...))
+	warnings.WriteString(said)
+	if err != nil {
+		return "", warnings.String(), err
 	}
 	// Only a convenience: the job has started whether or not this is saved.
 	_ = saveProject(project, dir)
-	return strings.TrimSpace(out), stderr, nil
+	return strings.TrimSpace(out), warnings.String(), nil
 }
 
 func rsync(ctx context.Context, args []string) (stderr string, err error) {

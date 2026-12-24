@@ -148,6 +148,7 @@ func TestPullTo(t *testing.T) {
 			t.Error("accepted", bad)
 		}
 	}
+	f.strict(t, "rsync")
 	f.write("rsync.sh", says(255, "ssh: connect to host office-mac.local port 22: Connection refused"))
 	if err := r.PullTo(t.Context(), "p", "a"); !errors.Is(err, ErrNoAnswer) {
 		t.Fatal(err)
@@ -207,10 +208,14 @@ func TestTentaclesHomeKeepsSSHAway(t *testing.T) {
 		if strings.HasPrefix(l, "ssh ") && !(strings.Contains(l, "[-F] [none]") && strings.Contains(l, "["+known+"]") && strings.Contains(l, "["+f.home+"/.ssh/id_ed25519]")) {
 			t.Error(l)
 		}
+		if !strings.Contains(l, "IdentitiesOnly=yes") {
+			t.Error("the agent's keys may be offered:", l)
+		}
 		if strings.HasPrefix(l, "rsync ") && !(strings.Contains(l, "-F none") && strings.Contains(l, known)) {
 			t.Error(l)
 		}
 	}
+	f.strict(t, "ssh", "rsync")
 	t.Setenv("TENTACLES_HOME", "")
 	if got := options(); !reflect.DeepEqual(got, sshOptions) {
 		t.Fatal(got)
@@ -312,5 +317,38 @@ func TestShellCommand(t *testing.T) {
 	b, _ := json.Marshal(ShellCommand("a b"))
 	if string(b) != `["sh","-c","a b"]` {
 		t.Fatal(string(b))
+	}
+}
+
+func TestRunShowsWarningsWhenItWorks(t *testing.T) {
+	f := newFake(t)
+	f.write("ssh.sh", `case "$last" in *"job ready"*) echo 'warning: ready' >&2 ;; *) echo 'warning: start' >&2; echo x-1 ;; esac`)
+	f.write("rsync.sh", `echo 'warning: copy' >&2`)
+	r := f.client()
+	r.Dir = project(t)
+	if err := r.Run(t.Context(), []string{"true"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.out.String(); got != "warning: ready\nwarning: copy\nwarning: start\nx-1\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestReportWhenTheContextEnds(t *testing.T) {
+	f := newFake(t)
+	f.write("ssh.sh", "exec sleep 20")
+	ctx, stop := contextWithTimeout(t, 500*time.Millisecond)
+	defer stop()
+	if _, err := f.client().Report(ctx); !errors.Is(err, ErrNoAnswer) {
+		t.Error("deadline:", err)
+	}
+	// Already over before it starts.
+	if _, err := f.client().Report(ctx); !errors.Is(err, ErrNoAnswer) {
+		t.Error("deadline passed:", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(500*time.Millisecond, cancel)
+	if _, err := f.client().Report(ctx); err != context.Canceled {
+		t.Error("cancelled:", err)
 	}
 }

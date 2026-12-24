@@ -77,7 +77,7 @@ func Build(src Source) (Report, error) {
 		return r, err
 	}
 	for _, j := range all {
-		r.Jobs = append(r.Jobs, describe(j, stops))
+		r.Jobs = append(r.Jobs, describe(j, stops, r.Status != nil))
 	}
 
 	files, err := os.ReadDir(filepath.Join(dir, "extensions"))
@@ -106,23 +106,35 @@ func Build(src Source) (Report, error) {
 }
 
 // describe turns how the supervisor recorded a job into what happened to it.
-// stops are oldest first.
-func describe(j jobs.Job, stops []Stop) Job {
+// stops are oldest first, and known is false when the daemon did not give them.
+func describe(j jobs.Job, stops []Stop, known bool) Job {
 	out := Job{Name: j.Name, Project: j.Project, Command: j.Command, State: j.Result, Started: j.Started, Ended: j.Ended}
+	// Only the last stops are kept. For a job older than them, what stopped it
+	// is unknown, and must not be guessed from a newer one.
+	forgotten := func(t time.Time) bool {
+		return !known || len(stops) >= MaxStops && stops[0].At.After(t)
+	}
 	switch {
 	case j.Result == "running":
 		if j.Cancelling {
 			out.State = "cancelling"
 		}
-	case j.Result == "killed":
+	// 137 is how a shell reports that its child was killed, before it is too.
+	case j.Result == "killed" || j.Result == "failed (exit code 137)":
 		out.State, out.ExitCode = "failed", 128+9
 		for _, s := range stops {
 			if j.Ended.Sub(s.At).Abs() <= stopWindow {
 				out.State, out.ExitCode, out.Cause = "interrupted", 0, s.Cause
-				break
+				return out
 			}
 		}
+		if forgotten(j.Ended) {
+			out.State, out.ExitCode = "interrupted", 0
+		}
 	case j.Result == "interrupted": // no one saw it end
+		if forgotten(j.Started) {
+			break
+		}
 		for _, s := range stops {
 			if !s.At.Before(j.Started) {
 				out.Ended, out.Cause = s.At, s.Cause

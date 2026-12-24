@@ -177,7 +177,7 @@ func (r Client) LetIn(ctx context.Context) error {
 	// ssh-copy-id takes -i for the key to copy, so ssh's own -i stays out.
 	args := []string{"-i", key + ".pub"}
 	if iso := isolation(); iso != nil {
-		args = append(args, iso[:4]...)
+		args = append(args, iso[:len(iso)-2]...) // all but -i and its key
 	}
 	if r.Password == nil {
 		c := r.copyID(ctx, append(args, string(r.Host)))
@@ -233,6 +233,9 @@ func (r Client) copyIDWithPassword(ctx context.Context, args []string) error {
 		return failure(ErrPassword, lastLine(stderr))
 	case keyChanged(stderr):
 		return failure(ErrKeyChanged, lastLine(stderr))
+	// It answered, and turned the key down without offering to take a password.
+	case !a.answered && strings.Contains(stderr, "Permission denied (publickey)"):
+		return failure(ErrKeyOnly, lastLine(stderr))
 	case noConnection(stderr):
 		return failure(ErrNoAnswer, lastLine(stderr))
 	}

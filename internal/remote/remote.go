@@ -43,9 +43,12 @@ func quoteAll(args []string) string {
 // when something it started holds its output open.
 const waitDelay = 5 * time.Second
 
-var sshOptions = []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15"}
+// Strict, because a password or a project may follow: a changed host key is
+// refused, whatever the person's own ssh configuration says.
+var sshOptions = []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+	"-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15"}
 
-// options are the ones every ssh, scp and rsync takes.
+// options are the ones every ssh, scp and rsync without a terminal takes.
 func options() []string { return append(isolation(), sshOptions...) }
 
 // isolation keeps a run with TENTACLES_HOME, such as a test, away from the
@@ -59,7 +62,9 @@ func isolation() []string {
 	if strings.Contains(known, " ") {
 		known = `"` + known + `"`
 	}
-	return []string{"-F", "none", "-o", "UserKnownHostsFile=" + known, "-i", filepath.Join(dir, ".ssh", "id_ed25519")}
+	// IdentitiesOnly keeps the keys of the person's agent from being offered.
+	return []string{"-F", "none", "-o", "UserKnownHostsFile=" + known, "-o", "IdentitiesOnly=yes",
+		"-i", filepath.Join(dir, ".ssh", "id_ed25519")}
 }
 
 // Client runs commands on one borrowed Mac.

@@ -207,3 +207,18 @@ func TestRealRead(t *testing.T) {
 		t.Fatal(used, limit, err)
 	}
 }
+
+// The walk has a goroutine of its own: a bug there must not end the daemon.
+func TestAPanicInTheDiskWalkIsContained(t *testing.T) {
+	s, now, _ := fake(t)
+	s.size = func(string) int64 { panic("a bug in the walk") }
+	s.Sample()
+	s.walks.Wait()
+	s.size = func(string) int64 { return 7 }
+	*now = now.Add(5 * time.Minute)
+	s.Sample()
+	s.walks.Wait()
+	if got, err := s.Sample(); err != nil || got.DiskUsed != 7 {
+		t.Fatal(got.DiskUsed, err)
+	}
+}

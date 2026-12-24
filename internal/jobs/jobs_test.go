@@ -184,3 +184,36 @@ func TestCancelledSurvivesTheSupervisor(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Someone looking at the jobs takes the slot for an instant.
+func TestABrieflyTakenSlotIsWaitedFor(t *testing.T) {
+	s := store(t)
+	hold := func(d time.Duration) {
+		t.Helper()
+		f, err := s.lock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(d, func() { f.Close() })
+	}
+	hold(100 * time.Millisecond)
+	if err := s.Ready("p"); err != nil {
+		t.Fatal(err)
+	}
+	hold(100 * time.Millisecond)
+	name, err := s.Start("p", []string{"true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Logs(new(bytes.Buffer), name, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	hold(2 * time.Second)
+	began := time.Now()
+	if err := s.Ready("p"); err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took < 300*time.Millisecond || took > 1500*time.Millisecond {
+		t.Fatal(took)
+	}
+}

@@ -3,6 +3,7 @@ package report_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -132,5 +133,69 @@ func TestCommandText(t *testing.T) {
 		if got := (report.Job{Command: c.in}).Text(); got != c.want {
 			t.Errorf("%q: %q", c.in, got)
 		}
+	}
+}
+
+func ends(t *testing.T, home string, status func() (report.Status, error)) map[string]string {
+	t.Helper()
+	r, err := report.Build(report.Source{Home: home, Status: status})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, j := range r.Jobs {
+		end := ""
+		if !j.Ended.IsZero() {
+			end = fmt.Sprint(j.Ended.Sub(t0).Seconds())
+		}
+		got[j.Name] = fmt.Sprintf("%s %d %s %s", j.State, j.ExitCode, j.Cause, end)
+	}
+	return got
+}
+
+// Only the last stops are kept: an old job must not change its story as newer
+// ones push out the stop that ended it.
+func TestJobsOlderThanTheStops(t *testing.T) {
+	home := t.TempDir()
+	job(t, home, "killed", "killed", 50, 101)
+	job(t, home, "lost", "", 60, 0)
+	job(t, home, "recent", "killed", 3000, 3050) // well within what is kept
+	stops := func(n int) func() (report.Status, error) {
+		var all []report.Stop
+		for i := range n {
+			all = append(all, report.Stop{At: at(100 * (i + 1)), Cause: "lid"})
+		}
+		all = all[max(0, len(all)-report.MaxStops):]
+		return func() (report.Status, error) { return report.Status{Stops: all}, nil }
+	}
+	got := ends(t, home, stops(20))
+	if got["killed"] != "interrupted 0 lid 101" {
+		t.Error(got["killed"])
+	}
+	for _, n := range []int{21, 25} {
+		got = ends(t, home, stops(n))
+		want := map[string]string{"killed": "interrupted 0  101", "lost": "interrupted 0  ", "recent": "failed 137  3050"}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%d stops: got %v, want %v", n, got, want)
+		}
+	}
+	got = ends(t, home, func() (report.Status, error) { return report.Status{}, errors.New("no daemon") })
+	want := map[string]string{"killed": "interrupted 0  101", "lost": "interrupted 0  ", "recent": "interrupted 0  3050"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("no daemon: got %v, want %v", got, want)
+	}
+}
+
+// A shell whose child was killed first exits with 137 before it is killed too.
+func TestExit137AtAStop(t *testing.T) {
+	home := t.TempDir()
+	job(t, home, "stopped", "failed (exit code 137)", 50, 104)
+	job(t, home, "alone", "failed (exit code 137)", 210, 250)
+	got := ends(t, home, func() (report.Status, error) {
+		return report.Status{Stops: []report.Stop{{At: at(100), Cause: "charger"}}}, nil
+	})
+	want := map[string]string{"stopped": "interrupted 0 charger 104", "alone": "failed 137  250"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

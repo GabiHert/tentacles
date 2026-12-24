@@ -4,6 +4,7 @@ package stats
 
 import (
 	"io/fs"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -47,6 +48,7 @@ type Sampler struct {
 	uptime func() (time.Duration, error)
 	device func(path string) (int32, error)
 	volume func(path string) (used, limit int64, err error)
+	size   func(dir string) int64
 
 	prev, point         Ticks
 	pointAt             time.Time
@@ -62,7 +64,7 @@ type Sampler struct {
 func New(home string) *Sampler {
 	return &Sampler{
 		Home: home, now: time.Now, wait: func() { time.Sleep(500 * time.Millisecond) },
-		ticks: cpuTicks, memory: memory, uptime: uptime, device: device, volume: volume,
+		ticks: cpuTicks, memory: memory, uptime: uptime, device: device, volume: volume, size: size,
 	}
 }
 
@@ -142,14 +144,26 @@ func (s *Sampler) jobDisk(now time.Time) (used, limit int64) {
 	defer s.mu.Unlock()
 	if !s.walking && (s.walkedAt.IsZero() || now.Sub(s.walkedAt) >= walkEvery) {
 		s.walking, s.walkedAt = true, now
-		s.walks.Go(func() {
-			n := size(dir)
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.walking, s.walked = false, n
-		})
+		s.walks.Go(func() { s.walk(dir) })
 	}
 	return s.walked, 0
+}
+
+func (s *Sampler) walk(dir string) {
+	n, done := int64(0), false
+	defer func() {
+		// Out of reach of the sampler's recover, being its own goroutine.
+		if p := recover(); p != nil {
+			log.Printf("measuring the disk failed: %v", p)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.walking = false
+		if done {
+			s.walked = n
+		}
+	}()
+	n, done = s.size(dir), true
 }
 
 // size adds up the space the files under dir take, without following links or

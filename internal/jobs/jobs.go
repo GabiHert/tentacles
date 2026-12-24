@@ -73,6 +73,18 @@ func (s Store) lock() (*os.File, error) {
 	return f, nil
 }
 
+// lockSoon is lock for someone who wants the slot: whoever only looks at the
+// jobs takes it for an instant, so it waits a little before giving up.
+func (s Store) lockSoon() (*os.File, error) {
+	for end := time.Now().Add(300 * time.Millisecond); ; time.Sleep(10 * time.Millisecond) {
+		f, err := s.lock()
+		var busy busyError
+		if !errors.As(err, &busy) || time.Now().After(end) {
+			return f, err
+		}
+	}
+}
+
 type busyError string
 
 func (e busyError) Error() string { return "a job is already running: " + string(e) }
@@ -95,7 +107,7 @@ func (s Store) Ready(project string) error {
 	if !validName.MatchString(project) {
 		return errors.New("invalid project name")
 	}
-	f, err := s.lock()
+	f, err := s.lockSoon()
 	if err != nil {
 		return err
 	}
@@ -111,7 +123,7 @@ func (s Store) Start(project string, command []string) (string, error) {
 	if _, err := os.Stat(s.projectDir(project)); err != nil {
 		return "", err
 	}
-	slot, err := s.lock()
+	slot, err := s.lockSoon()
 	if err != nil {
 		return "", err
 	}

@@ -55,6 +55,7 @@ func TestPrepareAndDeployWithAPassword(t *testing.T) {
 			if !strings.Contains(scp, "["+os.Args[0]+"] [jobs@office-mac.local:.cache/tentacles-new]") {
 				t.Error("Binary not copied:", scp)
 			}
+			f.strict(t, "ssh", "scp")
 		})
 	}
 }
@@ -147,7 +148,7 @@ func TestLetIn(t *testing.T) {
 	}
 	env := f.read("calls")
 	for _, want := range []string{"SSH_ASKPASS_REQUIRE=force", "SSH_ASKPASS=" + os.Args[0], "HOME=" + f.home + "\n",
-		"[-o] [NumberOfPasswordPrompts=1]", "[-o] [StrictHostKeyChecking=yes]", "[-i] [" + f.home + "/.ssh/id_ed25519.pub]", "[-F] [none]"} {
+		"[-o] [NumberOfPasswordPrompts=1]", "[-o] [StrictHostKeyChecking=yes]", "[-o] [IdentitiesOnly=yes]", "[-i] [" + f.home + "/.ssh/id_ed25519.pub]", "[-F] [none]"} {
 		if !strings.Contains(env, want) {
 			t.Error("missing", want)
 		}
@@ -193,8 +194,15 @@ func TestLetInWithoutAPassword(t *testing.T) {
 	if err := r.LetIn(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if env := f.read("calls"); strings.Contains(env, "SSH_ASKPASS_REQUIRE=force") || strings.Contains(env, "StrictHostKeyChecking") {
+	env := f.read("calls")
+	if strings.Contains(env, "SSH_ASKPASS_REQUIRE=force") {
 		t.Fatal("askpass in a terminal")
+	}
+	// In a terminal ssh may still ask about a new key.
+	for l := range strings.Lines(env) {
+		if strings.HasPrefix(l, "ssh-copy-id [") && strings.Contains(l, "StrictHostKeyChecking") {
+			t.Fatal(l)
+		}
 	}
 }
 
@@ -246,6 +254,7 @@ func TestExtendWithAPassword(t *testing.T) {
 	if err := f.extend(extension); err != nil {
 		t.Fatal(err, f.out.String())
 	}
+	f.strict(t, "ssh")
 	want := "step one\nas root\nnothing to read, size 4\ninstalled\n"
 	if got := f.out.String(); got != want {
 		t.Fatalf("got %q, want %q", got, want)
@@ -319,5 +328,39 @@ func TestExtendFailure(t *testing.T) {
 	var e *Error
 	if !errors.As(err, &e) || e.Detail != "no space left" || f.kept() || strings.Contains(f.out.String(), "went on") {
 		t.Fatal(err, f.out.String())
+	}
+}
+
+// prepare closes password login for the job user, so a Mac set up before
+// refuses a new laptop without ever asking.
+func TestLetInOnAMacThatOnlyTakesKeys(t *testing.T) {
+	f := newFake(t)
+	f.write("ssh.sh", reachableOnceCopied)
+	f.write("ssh-copy-id.sh", `echo 'jobs@office-mac.local: Permission denied (publickey).' >&2; exit 1`)
+	err := f.client().LetIn(t.Context())
+	if !errors.Is(err, ErrKeyOnly) || errors.Is(err, ErrNoAnswer) || f.asked != 0 {
+		t.Fatal(err, f.asked)
+	}
+	if got := err.Error(); !strings.Contains(got, "answered") || !strings.Contains(got, "keys it already knows") {
+		t.Fatal(got)
+	}
+}
+
+// strict is that no call would go on with a changed host key, whatever the
+// person's own ssh configuration says.
+func (f *fake) strict(t *testing.T, tools ...string) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, l := range f.calls() {
+		tool, _, _ := strings.Cut(l, " ")
+		seen[tool] = true
+		if !strings.Contains(l, "StrictHostKeyChecking=yes") {
+			t.Error("not strict:", l)
+		}
+	}
+	for _, tool := range tools {
+		if !seen[tool] {
+			t.Error("never ran", tool)
+		}
 	}
 }
