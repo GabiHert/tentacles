@@ -46,6 +46,7 @@ Jobs:
   pull <caminho>                  traz um resultado do projeto de volta
   clean                           apaga jobs terminados e imagens sem uso
   claude <argumentos>             roda o Claude Code lá e devolve JSON
+  version                         mostra a versão instalada
   mcp                             servidor MCP, para o Claude Desktop e outros apps
 
 Vigilância:
@@ -57,6 +58,9 @@ No Mac emprestado, com sudo:
   install --user <usuário dos jobs>
   uninstall
 `
+
+// version is set by scripts/release.sh.
+var version = "dev"
 
 //go:embed skill/SKILL.md
 var skill []byte
@@ -100,10 +104,13 @@ func run(args []string) error {
 	switch cmd {
 	case "add", "macs", "use", "remove":
 		return manage(cmd, rest)
+	case "version":
+		fmt.Println(version)
+		return nil
 	case "mcp":
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 		defer stop()
-		return mcpserver.Run(ctx, loadMacs)
+		return mcpserver.Run(ctx, version, loadMacs)
 	case "daemon":
 		return runDaemon(rest)
 	case "install":

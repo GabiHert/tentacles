@@ -24,14 +24,15 @@ Na tomada, o sono fica desligado mesmo com a tampa aberta. Sem isso, o Mac dormi
 
 ## Instalar no seu Mac
 
-O binário é o mesmo em todos os Macs, só para Apple Silicon.
+Precisa de Apple Silicon e do `gh` logado, porque o repositório é privado (`brew install gh && gh auth login`).
 
 ```bash
-mkdir -p ~/.local/bin && go build -o ~/.local/bin/tentacles .
-tentacles add sala voce@mac-da-sala.local
+gh api repos/GabiHert/tentacles/contents/install.sh -H "Accept: application/vnd.github.raw" | sh -s -- sala voce@mac-da-sala.local
 ```
 
-`~/.local/bin` precisa estar no `PATH`. `add` cadastra o Mac com um apelido e instala o skill do Claude Code em `~/.claude/skills/tentacles`. Rode `add` de novo depois de uma atualização, para renovar o skill. O primeiro Mac cadastrado vira o padrão.
+Isso baixa a última release, confere o checksum, instala em `~/.local/bin`, cadastra o Mac com o apelido `sala` e instala o skill do Claude Code em `~/.claude/skills/tentacles`. O primeiro Mac cadastrado vira o padrão. Outros entram com `tentacles add <apelido> <usuario@mac.local>`.
+
+Para atualizar, rode o mesmo comando. Depois, `tentacles deploy` leva a versão nova para o Mac emprestado.
 
 ## Preparar um Mac emprestado
 
@@ -85,6 +86,8 @@ go test -race ./...
 go build -o tentacles .
 ./tentacles daemon --user "$USER" --dry-run --socket /tmp/tentacles.sock --state /tmp/tentacles-state.json
 ```
+
+Para publicar uma versão, com a `main` já enviada: `scripts/release.sh v0.2.0`.
 
 `--dry-run` lê os sensores de verdade, mas só registra o que faria.
 

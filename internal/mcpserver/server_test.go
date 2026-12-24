@@ -29,7 +29,7 @@ func connect(t *testing.T, ssh string) *mcp.ClientSession {
 		t.Fatal(err)
 	}
 	a, b := mcp.NewInMemoryTransports()
-	if _, err := New(func() (*macs.List, error) { return l, nil }).Connect(t.Context(), a, nil); err != nil {
+	if _, err := New("test", func() (*macs.List, error) { return l, nil }).Connect(t.Context(), a, nil); err != nil {
 		t.Fatal(err)
 	}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), b, nil)

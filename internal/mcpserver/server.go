@@ -64,8 +64,8 @@ type listOutput struct {
 // Loader reads the list on every call, so new Macs show up without a restart.
 type Loader func() (*macs.List, error)
 
-func New(load Loader) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "tentacles", Version: "0.1.0"},
+func New(version string, load Loader) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "tentacles", Version: version},
 		&mcp.ServerOptions{Instructions: instructions})
 	yes, no := true, false
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}
@@ -129,8 +129,8 @@ func New(load Loader) *mcp.Server {
 }
 
 // Run serves until the client disconnects.
-func Run(ctx context.Context, load Loader) error {
-	return New(load).Run(ctx, &mcp.StdioTransport{})
+func Run(ctx context.Context, version string, load Loader) error {
+	return New(version, load).Run(ctx, &mcp.StdioTransport{})
 }
 
 // call runs f on the chosen Mac and returns what it printed.
