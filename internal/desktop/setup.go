@@ -36,7 +36,8 @@ const keyOnly = "This Mac was prepared before and only lets in keys it knows. On
 
 var (
 	errStopped = errors.New("stopped")
-	errRetype  = fail("password", "Type the password again.")
+	// Not "password": nothing was wrong with it, it is just no longer held.
+	errRetype = fail("expired", "Type the password again.")
 )
 
 // forget zeroes the password. mu is held.

@@ -48,7 +48,7 @@ func TestSetup(t *testing.T) {
 	r.wantCode("taken", "setupConnect", m{"address": "jobs@new-mac.local", "alias": "office"})
 	r.wantCode("unreachable", "setupConnect", m{"address": "jobs@ghost-mac.local", "alias": "ghost"})
 	r.wantCode("failed", "setupPrepare", m{"password": password})
-	r.wantCode("password", "setupPrepare", m{"password": ""})
+	r.wantCode("expired", "setupPrepare", m{"password": ""})
 
 	r.must("setupConnect", connect, nil)
 	got := s.State().Setup
@@ -62,7 +62,7 @@ func TestSetup(t *testing.T) {
 		t.Errorf("after a wrong password: %s %s", step(s.State()), items(s.State()))
 	}
 	// The wrong one is forgotten.
-	r.wantCode("password", "setupPrepare", m{"password": ""})
+	r.wantCode("expired", "setupPrepare", m{"password": ""})
 
 	r.set("new", func(mac *fakemac.Mac) {})
 	r.w.Set("new-mac.local", func(mac *fakemac.Mac) { mac.NotAdmin = true })
@@ -86,6 +86,11 @@ func TestSetup(t *testing.T) {
 			"disk-limit": "only 3 GB free; 30 GB are needed, to leave 10 GB for the owner"}
 	})
 	install := m{"extensions": []string{"orbstack", "disk-limit", "claude-code"}}
+	// An unknown name is refused before the first one is installed.
+	r.wantCode("failed", "setupInstall", m{"extensions": []string{"disk-limit", "claude-code", "nothing"}})
+	if got := items(s.State()); step(s.State()) != "software" || got != "key:done access:done guard:done" || r.w.Count("ssh", "new-mac.local", ".new") != 0 {
+		t.Errorf("%s: %s", step(s.State()), got)
+	}
 	if e := r.call("setupInstall", install, nil); e == nil || e.Code != "failed" {
 		t.Errorf("%+v", e)
 	}
@@ -196,7 +201,7 @@ func TestSetupPasswordExpires(t *testing.T) {
 	s.mu.Lock()
 	s.setup.view.Step = "preparing"
 	s.mu.Unlock()
-	r.wantCode("password", "setupPrepare", m{"password": ""})
+	r.wantCode("expired", "setupPrepare", m{"password": ""})
 	if step(s.State()) != "verify" {
 		t.Errorf("%s", step(s.State()))
 	}
