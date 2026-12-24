@@ -3,7 +3,7 @@
 # Usage: install.sh [<alias> <user@mac.local>]
 set -eu
 
-repo=GabiHert/tentacles
+url=https://github.com/GabiHert/tentacles/releases/latest/download
 asset=tentacles-darwin-arm64
 dir=${TENTACLES_DIR:-$HOME/.local/bin}
 
@@ -11,12 +11,12 @@ fail() { echo "tentacles: $*" >&2; exit 1; }
 
 [ "$(uname -sm)" = "Darwin arm64" ] || fail "só funciona em Mac com Apple Silicon"
 [ $# -eq 0 ] || [ $# -eq 2 ] || fail "uso: install.sh [<apelido> <usuario@mac.local>]"
-command -v gh >/dev/null || fail "falta o gh: brew install gh && gh auth login"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-gh release download -R "$repo" -p "$asset" -p SHA256SUMS -D "$tmp" ||
-	fail "não consegui baixar a release; confira o login com: gh auth status"
+for f in "$asset" SHA256SUMS; do
+	curl -fsSL --proto '=https' -o "$tmp/$f" "$url/$f" || fail "não consegui baixar $f"
+done
 (cd "$tmp" && shasum -a 256 -c SHA256SUMS >/dev/null) || fail "o checksum não confere"
 
 mkdir -p "$dir"

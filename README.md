@@ -24,10 +24,10 @@ Na tomada, o sono fica desligado mesmo com a tampa aberta. Sem isso, o Mac dormi
 
 ## Instalar no seu Mac
 
-Precisa de Apple Silicon e do `gh` logado, porque o repositório é privado (`brew install gh && gh auth login`).
+Só para Apple Silicon.
 
 ```bash
-gh api repos/GabiHert/tentacles/contents/install.sh -H "Accept: application/vnd.github.raw" | sh -s -- sala voce@mac-da-sala.local
+curl -fsSL https://raw.githubusercontent.com/GabiHert/tentacles/main/install.sh | sh -s -- sala voce@mac-da-sala.local
 ```
 
 Isso baixa a última release, confere o checksum, instala em `~/.local/bin`, cadastra o Mac com o apelido `sala` e instala o skill do Claude Code em `~/.claude/skills/tentacles`. O primeiro Mac cadastrado vira o padrão. Outros entram com `tentacles add <apelido> <usuario@mac.local>`.
