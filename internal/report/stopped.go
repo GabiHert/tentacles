@@ -84,6 +84,9 @@ func ask(ctx context.Context, home, script string) answer {
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
+	// The whole group, however it ends, so that what it started goes too:
+	// report runs every few seconds on someone else's Mac.
+	defer syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
 	select {
 	case err := <-done:
 		var exit *exec.ExitError
@@ -98,8 +101,6 @@ func ask(ctx context.Context, home, script string) answer {
 		}
 		return nothing
 	case <-ctx.Done():
-		// The whole group, so that what it started goes too. Not waited for.
-		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-		return unsure
+		return unsure // not waited for
 	}
 }

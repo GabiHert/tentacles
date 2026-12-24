@@ -112,3 +112,22 @@ func TestRunningHasALimit(t *testing.T) {
 		}
 	}
 }
+
+// A running() that ends leaves nothing behind either: report runs every few
+// seconds, on someone else's Mac.
+func TestRunningLeavesNothingBehind(t *testing.T) {
+	home := t.TempDir()
+	extension(t, home, "leaves", "running() { sleep 30 & echo $! >'"+home+"/pid'; true; }\n")
+	build(t, home)
+	b, err := os.ReadFile(filepath.Join(home, "pid"))
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid == 0 {
+		t.Fatal(string(b), err)
+	}
+	for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatal("what running() started is still there")
+		}
+	}
+}
