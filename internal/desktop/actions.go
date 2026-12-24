@@ -701,18 +701,11 @@ func (s *Service) installUpdate(none) error {
 	for _, m := range s.macs {
 		busy = busy || m.job != "" || m.pulls > 0
 	}
-	if !busy && s.update.status.Latest != "" {
-		s.cfg.Tried = s.update.status.Latest
-	}
 	s.mu.Unlock()
 	if busy {
 		return fail("busy", "The app is still working on a Mac. Update when that is done.")
 	}
-	// A person may try a release again whether or not it can be noted.
-	if err := s.saveSettings(); err != nil {
-		s.d.Log("settings: %v", err)
-	}
-	if err := s.d.Updater.Start(func() error { return s.handOver(true) }); err != nil {
+	if err := s.d.Updater.Start(func(release string) error { return s.handOver(true, release) }); err != nil {
 		return err
 	}
 	s.look()

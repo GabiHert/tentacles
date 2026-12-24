@@ -241,9 +241,9 @@ func (s *Service) installedApp() (string, bool) {
 }
 
 // Start checks that an update is safe, then checks, downloads, verifies and installs in the background.
-// ready, when set, is called with the new app verified: it returns when the running one may be
-// replaced, or why it may not.
-func (s *Service) Start(ready func() error) error {
+// ready, when set, is called with the new app verified and its release, without the v: it returns
+// when the running app may be replaced, or why it may not.
+func (s *Service) Start(ready func(release string) error) error {
 	s.mu.Lock()
 	if s.busy {
 		s.mu.Unlock()
@@ -288,7 +288,7 @@ func (s *Service) preflight() (string, error) {
 	return inst, nil
 }
 
-func (s *Service) run(installed string, ready func() error) {
+func (s *Service) run(installed string, ready func(string) error) {
 	s.out("Checking the releases of " + s.gh.Repo + " on GitHub")
 	st, err := s.Check(context.Background())
 	if err != nil {
@@ -310,7 +310,7 @@ func (s *Service) run(installed string, ready func() error) {
 	}
 
 	if ready != nil {
-		if err := ready(); err != nil {
+		if err := ready(strings.TrimPrefix(r.Tag, "v")); err != nil {
 			_ = os.RemoveAll(staged)
 			s.fail(err, strings.TrimSuffix(err.Error(), ".")+"."+s.unchanged())
 			return

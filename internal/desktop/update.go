@@ -6,6 +6,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -25,7 +26,8 @@ type updates struct {
 	failed    bool // the check a person asked for found no network
 	looked    time.Time
 	checkedAt *time.Time
-	handed    bool // to the installer: the app quits now
+	handed    bool   // to the installer: the app quits now
+	tried     string // the release an install was started for, in this run
 }
 
 func (u updates) view() Update {
@@ -67,16 +69,12 @@ func (s *Service) checkDue() {
 		u.looking, u.looked = true, now
 		s.spawn(func() { s.lookForUpdate(s.ctx, false) })
 	}
-	if s.cfg.AutoUpdate && u.view().State == "new" && s.cfg.Tried != u.status.Latest &&
+	latest := u.status.Latest
+	if s.cfg.AutoUpdate && u.view().State == "new" && u.tried != latest && s.cfg.Tried != latest &&
 		!s.visible && s.acting == 0 && !s.setupUnderWay() {
-		s.cfg.Tried = u.status.Latest
+		u.tried = latest
 		s.spawn(func() {
-			// Noted on disk first: without that it would be tried after
-			// every restart.
-			err := s.saveSettings()
-			if err == nil {
-				err = s.d.Updater.Start(func() error { return s.handOver(false) })
-			}
+			err := s.d.Updater.Start(func(release string) error { return s.handOver(false, release) })
 			if err != nil {
 				s.d.Log("update: %v", err)
 			}
@@ -91,8 +89,10 @@ func (s *Service) setupUnderWay() bool {
 
 // handOver returns once replacing the app would interrupt nothing: no action
 // and no setup, and for an update nobody asked for, no window or popover. From
-// then on nothing is installed on a Mac. The updater calls it.
-func (s *Service) handOver(asked bool) error {
+// then on nothing is installed on a Mac. The release is noted first: only one
+// handed over can be rolled back, and it must not be tried again by itself
+// after that. The updater calls it.
+func (s *Service) handOver(asked bool, release string) error {
 	until := s.d.Now().Add(updateWait).Round(0) // the clock, which runs in sleep
 	t := time.NewTicker(s.d.Tick)
 	defer t.Stop()
@@ -112,7 +112,7 @@ func (s *Service) handOver(asked bool) error {
 		if !s.closed && !visible && s.acting == 0 && !s.setupUnderWay() {
 			s.update.handed = true
 			s.mu.Unlock()
-			return nil
+			return s.note(release)
 		}
 		s.mu.Unlock()
 		select {
@@ -145,4 +145,24 @@ func (s *Service) lookForUpdate(ctx context.Context, asked bool) {
 		s.d.Log("update check: %v", err)
 	}
 	s.publish()
+}
+
+// note saves the release about to be installed. Without that it is not
+// installed.
+func (s *Service) note(release string) error {
+	s.files.Lock()
+	defer s.files.Unlock()
+	s.mu.Lock()
+	cfg := s.cfg
+	cfg.Tried = release
+	s.mu.Unlock()
+	err := cfg.save()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		s.update.handed = false
+		return fmt.Errorf("The update was not installed, since it could not be noted: %w", err)
+	}
+	s.cfg.Tried = release
+	return nil
 }

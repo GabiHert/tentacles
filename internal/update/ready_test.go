@@ -27,7 +27,10 @@ func TestTheInstallerWaitsForReady(t *testing.T) {
 			s.install = func(int, string, string, string) error { steps = append(steps, "install"); return nil }
 			s.d.Quit = func() { steps = append(steps, "quit") }
 			s.busy = true
-			s.run(installed, func() error {
+			s.run(installed, func(release string) error {
+				if release != "1.1.0" {
+					t.Error("release", release)
+				}
 				// Still on its way to the screens, and nothing is replaced yet.
 				if st := s.Status(); st.State != "verifying" || len(steps) != 0 {
 					t.Errorf("while waiting: %s %v", st.State, steps)

@@ -20,7 +20,7 @@ type config struct {
 	Version string `json:"version,omitempty"`
 	// LoginSet is true once the login item was made the first time.
 	LoginSet bool `json:"loginSet,omitempty"`
-	// Tried is the last release an install was started for. One that does not
+	// Tried is the last release handed to the installer. One that does not
 	// start here brings the old app back, which must not try it again by itself.
 	Tried string `json:"tried,omitempty"`
 }
@@ -41,16 +41,6 @@ func (c config) save() error {
 		return err
 	}
 	return writePrivate(path, b)
-}
-
-// saveSettings writes what is in memory.
-func (s *Service) saveSettings() error {
-	s.files.Lock()
-	defer s.files.Unlock()
-	s.mu.Lock()
-	cfg := s.cfg
-	s.mu.Unlock()
-	return cfg.save()
 }
 
 // loginAllowed reports whether this copy of the app may have a login item.

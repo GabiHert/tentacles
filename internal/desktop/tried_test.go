@@ -59,8 +59,27 @@ func TestAReleaseThatCannotBeNotedIsNotTried(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.show(false)
-	time.Sleep(300 * time.Millisecond)
-	if r.update.started() != 0 {
+	r.wait("failed", func(s State) bool { return s.App.Update.State == "failed" })
+	if r.update.handedOver() != 0 {
 		t.Error("installed")
 	}
+}
+
+// Quitting or shutting down while it downloads or waits is not a try.
+func TestAReleaseNeverHandedOverIsTriedAgain(t *testing.T) {
+	r, arrive := downloading(t)
+	s := r.start()
+	r.wait("downloading", func(s State) bool { return s.App.Update.State == "downloading" })
+	r.show(true)
+	arrive()
+	r.notHanded("under an open window")
+	s.Close()
+	b, err := os.ReadFile(filepath.Join(r.home, ".config", "tentacles", "app.json"))
+	if err != nil || strings.Contains(string(b), "0.5.1") {
+		t.Error("noted before it was handed over:", string(b), err)
+	}
+	r.show(false)
+	r.update = &fakeUpdater{next: release}
+	r.start()
+	r.handed()
 }

@@ -329,7 +329,7 @@ func (f *fakeUpdater) Check(context.Context) (UpdateStatus, error) {
 	}
 	return f.status, nil
 }
-func (f *fakeUpdater) Start(ready func() error) error {
+func (f *fakeUpdater) Start(ready func(string) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.refused != nil {
@@ -337,11 +337,11 @@ func (f *fakeUpdater) Start(ready func() error) error {
 	}
 	f.starts++
 	f.status.State, f.status.Error = "downloading", ""
-	go func(download chan struct{}) {
+	go func(download chan struct{}, release string) {
 		if download != nil {
 			<-download
 		}
-		err := ready()
+		err := ready(release)
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if err != nil {
@@ -349,7 +349,7 @@ func (f *fakeUpdater) Start(ready func() error) error {
 			return
 		}
 		f.handed++
-	}(f.download)
+	}(f.download, f.status.Latest)
 	return nil
 }
 func (f *fakeUpdater) handedOver() int { f.mu.Lock(); defer f.mu.Unlock(); return f.handed }
