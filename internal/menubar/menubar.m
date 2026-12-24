@@ -281,6 +281,8 @@ void mbShowWindow(int width, int height) {
 		}
 		if (NSApp.hidden) [NSApp unhideWithoutActivation];
 		if (bar.window.miniaturized) [bar.window deminiaturize:nil];
+		// Otherwise macOS focuses the first control, with a ring nobody asked for.
+		if (!was) [bar.window makeFirstResponder:findWebView(bar.window.contentView)];
 		[bar.window makeKeyAndOrderFront:nil];
 		[NSApp activateIgnoringOtherApps:YES];
 		menubarEvent(EventWindowShown);
