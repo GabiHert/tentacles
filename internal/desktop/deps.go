@@ -50,6 +50,8 @@ type Deps struct {
 	Tick        time.Duration // how often the loop looks around: 1 s
 	Wait        time.Duration // how long the state waits for a change: 20 s
 	PasswordTTL time.Duration // how long a setup keeps its password: 15 min
+	CheckLimit  time.Duration // for the checks of extensions: 2 min
+	CleanLimit  time.Duration // for deleting jobs: 10 min
 
 	// installed lets a test have a login item with TENTACLES_HOME set.
 	installed bool
@@ -112,7 +114,8 @@ func (d *Deps) fill() {
 	for _, t := range []struct {
 		d   *time.Duration
 		def time.Duration
-	}{{&d.Tick, time.Second}, {&d.Wait, 20 * time.Second}, {&d.PasswordTTL, 15 * time.Minute}} {
+	}{{&d.Tick, time.Second}, {&d.Wait, 20 * time.Second}, {&d.PasswordTTL, 15 * time.Minute},
+		{&d.CheckLimit, 2 * time.Minute}, {&d.CleanLimit, 10 * time.Minute}} {
 		if *t.d == 0 {
 			*t.d = t.def
 		}

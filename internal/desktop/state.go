@@ -76,6 +76,10 @@ type Mac struct {
 
 	ClaudeInstalled bool `json:"claudeInstalled"`
 	ClaudeSignedIn  bool `json:"claudeSignedIn"`
+
+	// answered is that it reported since it was listed. LastSeen may be
+	// remembered from before, and what a first report holds is not news.
+	answered bool
 }
 
 type Stats struct {

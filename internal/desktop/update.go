@@ -68,7 +68,7 @@ func (s *Service) checkDue() {
 		s.spawn(func() { s.lookForUpdate(s.ctx, false) })
 	}
 	if s.cfg.AutoUpdate && u.view().State == "new" && s.cfg.Tried != u.status.Latest &&
-		!s.visible && s.acting == 0 && s.setup == nil {
+		!s.visible && s.acting == 0 && !s.setupUnderWay() {
 		s.cfg.Tried = u.status.Latest
 		s.spawn(func() {
 			// Noted on disk first: without that it would be tried after

@@ -29,6 +29,19 @@ const (
 
 func fail(code, message string) *Error { return &Error{Code: code, Message: message} }
 
+var errTooLong = fail("failed", "It took too long on that Mac, so it was given up.")
+
+// within runs f with a time limit.
+func within(parent context.Context, limit time.Duration, f func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
+	if err := f(ctx); err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errTooLong
+	} else {
+		return err
+	}
+}
+
 var errBusyMac = fail("busy", "That Mac is busy with something else. Try again when it is done.")
 
 // asError gives a failure its code.
@@ -329,6 +342,12 @@ func (s *Service) startJob(in struct{ Mac, Folder, Command string }) (any, error
 	if strings.TrimSpace(in.Command) == "" {
 		return nil, fail("failed", "Write the command to run.")
 	}
+	s.mu.Lock()
+	outdated := m.last.Mode == "outdated"
+	s.mu.Unlock()
+	if outdated {
+		return nil, fail("blocked", "The tentacles on that Mac is too old. Update it first.")
+	}
 	release, err := s.claim(m, "start")
 	if err != nil {
 		return nil, err
@@ -428,7 +447,9 @@ func (s *Service) cleanJobs(in struct {
 	}
 	defer release()
 	// Project copies take a while to delete, so this does not wait in line.
-	err = s.client(m).CleanJobs(m.ctx, in.Projects)
+	err = within(m.ctx, s.d.CleanLimit, func(ctx context.Context) error {
+		return s.client(m).CleanJobs(ctx, in.Projects)
+	})
 	s.after(m)
 	return err
 }
@@ -458,7 +479,12 @@ func (s *Service) checkExtensions(in struct{ Mac, Name string }) error {
 	if len(ask) == 0 {
 		return nil
 	}
-	checks, err := s.client(m).CheckExtensions(m.ctx, ask...)
+	var checks []remote.Check
+	// One that hangs would say "checking" for good.
+	err = within(m.ctx, s.d.CheckLimit, func(ctx context.Context) (err error) {
+		checks, err = s.client(m).CheckExtensions(ctx, ask...)
+		return err
+	})
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, n := range ask {
@@ -834,7 +860,8 @@ func (s *Service) Open(payload string) {
 	to, ok := parsePayload(payload)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !ok {
+	// One of a Mac that is gone would open its dialog for another.
+	if !ok || to.Mac != "" && s.macs[to.Mac] == nil {
 		to = Show{View: "mac"}
 	}
 	s.open(to)

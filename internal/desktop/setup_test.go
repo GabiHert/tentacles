@@ -184,9 +184,7 @@ func TestSetupPasswordExpires(t *testing.T) {
 	// expire is those 15 minutes going by.
 	expire := func() {
 		t.Helper()
-		s.mu.Lock()
-		s.setup.expiry.Reset(time.Millisecond)
-		s.mu.Unlock()
+		r.advance(s.d.PasswordTTL)
 		for end := time.Now().Add(20 * time.Second); s.holds() && time.Now().Before(end); {
 			time.Sleep(10 * time.Millisecond)
 		}

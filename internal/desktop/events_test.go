@@ -20,7 +20,7 @@ func job(state string, d time.Duration) Job {
 }
 
 func mac(mode string, jobs ...Job) Mac {
-	return Mac{Alias: "office", Mode: mode, LastSeen: ended(0), VersionState: "current", Jobs: jobs, Extensions: []Extension{}}
+	return Mac{Alias: "office", Mode: mode, LastSeen: ended(0), answered: true, VersionState: "current", Jobs: jobs, Extensions: []Extension{}}
 }
 
 func with(macs ...Mac) State {
@@ -56,7 +56,7 @@ func TestNotifications(t *testing.T) {
 	before := job("interrupted", -time.Hour)
 	before.Cause = "lid"
 	first := mac("checking")
-	first.LastSeen, first.Jobs = nil, []Job{}
+	first.LastSeen, first.answered, first.Jobs = nil, false, []Job{}
 	updating := mac("unprotected")
 	updating.VersionState = "updating"
 	newOut := with()

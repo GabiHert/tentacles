@@ -67,6 +67,7 @@ func (s *Service) watch() {
 			every, s.opened = visibleEvery, s.d.Now()
 		}
 		s.pollDue(every)
+		s.expire()
 		s.checkDue()
 		s.publish()
 		s.mu.Unlock()
@@ -297,7 +298,7 @@ func (s *Service) heard(m *machine, r *report.Report, projects map[string]string
 		s.d.Log("%s: %v", m.alias, err)
 	default:
 		now := s.d.Now()
-		last.LastSeen = &now
+		last.LastSeen, last.answered = &now, true
 		s.seen[string(m.host)], s.unsaved = now, true
 		last.Version = strings.TrimPrefix(r.Version, "v")
 		last.VersionState = versionState(s.d.Version, r.Version)

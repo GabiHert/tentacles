@@ -25,7 +25,10 @@ type setupRun struct {
 	cancel   context.CancelFunc
 	busy     bool
 	password secret
-	expiry   *time.Timer
+	// deadline is when the password is forgotten, by the clock: a timer
+	// stands still while the Mac sleeps.
+	deadline time.Time
+	missed   bool // this step needed a password that was no longer held
 }
 
 var basics = []string{"key", "access", "guard"}
@@ -44,8 +47,12 @@ var (
 func (r *setupRun) forget() {
 	clear(r.password)
 	r.password = nil
-	if r.expiry != nil {
-		r.expiry.Stop()
+}
+
+// expire forgets a password that was kept long enough. mu is held.
+func (s *Service) expire() {
+	if r := s.setup; r != nil && r.password != nil && !s.d.Now().Before(r.deadline) {
+		r.forget()
 	}
 }
 
@@ -53,6 +60,7 @@ func (r *setupRun) forget() {
 func (s *Service) holds() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.expire()
 	return s.setup != nil && s.setup.password != nil
 }
 
@@ -158,7 +166,7 @@ func (s *Service) begin(steps ...string) (*setupRun, error) {
 	case !slices.Contains(steps, r.view.Step):
 		return nil, fail("failed", "That step is over.")
 	}
-	r.busy = true
+	r.busy, r.missed = true, false
 	return r, nil
 }
 
@@ -185,7 +193,9 @@ func (s *Service) setupClient(r *setupRun, log *logTail) remote.Client {
 		Password: func() ([]byte, error) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
+			s.expire()
 			if len(r.password) == 0 {
+				r.missed = true
 				return nil, remote.ErrPassword
 			}
 			return r.password.copy()
@@ -246,6 +256,10 @@ func (s *Service) finish(r *setupRun, err error) error {
 	if errors.Is(err, remote.ErrKeyOnly) {
 		return fail("failed", keyOnly)
 	}
+	// Refused and no longer held are not the same thing to read.
+	if errors.Is(err, remote.ErrPassword) && r.missed {
+		return errRetype
+	}
 	return err
 }
 
@@ -264,12 +278,9 @@ func (s *Service) setupPrepare(in struct{ Password secret }) error {
 	if len(in.Password) > 0 {
 		r.forget()
 		r.password = slices.Clone(in.Password)
-		r.expiry = time.AfterFunc(s.d.PasswordTTL, func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			r.forget()
-		})
+		r.deadline = s.d.Now().Add(s.d.PasswordTTL).Round(0)
 	}
+	s.expire()
 	held := r.password != nil
 	if !held {
 		r.view.Step = "verify" // where it is typed
@@ -352,11 +363,7 @@ func (s *Service) setupInstall(in struct{ Extensions []string }) error {
 	if err != nil {
 		return err
 	}
-	err = s.install(r, in.Extensions)
-	if errors.Is(err, remote.ErrPassword) && !s.holds() {
-		err = errRetype // it was right a moment ago; it is just no longer held
-	}
-	return s.finish(r, err)
+	return s.finish(r, s.install(r, in.Extensions))
 }
 
 func (s *Service) install(r *setupRun, names []string) error {
