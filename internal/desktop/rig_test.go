@@ -86,6 +86,8 @@ func newRig(t *testing.T) *rig {
 	}
 	r.w = w
 	w.SetLatest("0.5.0")
+	w.SetJobTime(time.Hour) // a job runs until the test ends it
+	t.Setenv(fakemac.Record, "1")
 	t.Setenv("TENTACLES_HOME", r.home)
 	t.Setenv("PATH", w.Path())
 	t.Cleanup(r.noPassword)

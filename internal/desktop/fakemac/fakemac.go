@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"tentacles/internal/report"
 )
@@ -39,8 +40,10 @@ type Mac struct {
 	// prepare or install. The value is what it prints.
 	Fail map[string]string `json:"fail,omitempty"`
 
-	Report report.Report     `json:"report"`
-	Output map[string]string `json:"output,omitempty"` // by job
+	Report report.Report `json:"report"`
+	// Live are the jobs that end by themselves, with how long each runs.
+	Live   map[string]time.Duration `json:"live,omitempty"`
+	Output map[string]string        `json:"output,omitempty"` // by job
 	// Software is by extension: "" works, anything else is what its install
 	// prints before failing, or before succeeding when it starts with "ok:".
 	Software map[string]string `json:"software,omitempty"`
@@ -148,8 +151,12 @@ func (w *World) locked(f func() error) error {
 	return f()
 }
 
+// Record, set in the environment of the fakes, makes them log each call.
+const Record = "TENTACLES_FAKEMAC_RECORD"
+
 // Calls are the lines the fakes logged: each command with its arguments and
-// its environment.
+// its environment. There are none unless Record was set: the environment of a
+// person's app is not something to keep on disk.
 func (w *World) Calls() []string {
 	b, err := os.ReadFile(filepath.Join(w.Dir, "calls"))
 	if errors.Is(err, fs.ErrNotExist) {

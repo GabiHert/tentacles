@@ -29,9 +29,18 @@ func Main() {
 	}
 	w := &World{Dir: os.Args[2]}
 	tool, args := os.Args[3], os.Args[4:]
-	// One line per call, so that a test can search arguments and environment.
-	env, _ := json.Marshal(os.Environ())
-	w.log("calls", "%s %q env=%s", tool, args, env)
+	// A fake does not outlive the program that started it, however that ends.
+	go func(parent int) {
+		for os.Getppid() == parent {
+			time.Sleep(200 * time.Millisecond)
+		}
+		os.Exit(1)
+	}(os.Getppid())
+	if os.Getenv(Record) != "" {
+		// One line per call, so that a test can search arguments and environment.
+		env, _ := json.Marshal(os.Environ())
+		w.log("calls", "%s %q env=%s", tool, args, env)
+	}
 	os.Exit(w.run(tool, args))
 }
 
@@ -82,6 +91,10 @@ func (w *World) reach(addr string) (Mac, int) {
 	if m, err = w.Get(addr); err != nil || m.Down {
 		return m, say(255, "Connection closed by %s port 22", addr)
 	}
+	if due(m) {
+		w.Set(addr, settle)
+		m, _ = w.Get(addr)
+	}
 	if m.KeyChanged {
 		return m, say(255, "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.")
 	}
@@ -102,7 +115,14 @@ func (w *World) copy(addr, what string, code int) int {
 func (w *World) rsync(args []string) int {
 	from, to := args[len(args)-2], args[len(args)-1]
 	if addr := addrOf(from); addr != "" {
-		return w.copy(addr, "rsync", 23)
+		if code := w.copy(addr, "rsync", 23); code != 0 {
+			return code
+		}
+		_, path, _ := strings.Cut(from, ":")
+		if err := results(path, to); err != nil {
+			return say(1, "rsync: %v", err)
+		}
+		return 0
 	}
 	return w.copy(addrOf(to), "rsync", 12)
 }
@@ -293,6 +313,10 @@ func (w *World) job(addr string, m Mac, f []string) int {
 		w.Set(addr, func(m *Mac) {
 			j := report.Job{Name: name, Project: rest[0], Command: rest[1:], State: "running", Started: now}
 			m.Report.Jobs = append([]report.Job{j}, m.Report.Jobs...)
+			if m.Live == nil {
+				m.Live = map[string]time.Duration{}
+			}
+			m.Live[name] = w.jobTime()
 		})
 		fmt.Println(name)
 	case "cancel":
@@ -307,7 +331,14 @@ func (w *World) job(addr string, m Mac, f []string) int {
 			}
 		})
 	case "logs":
-		fmt.Print(m.Output[rest[len(rest)-1]])
+		name := rest[len(rest)-1]
+		text := m.Output[name]
+		for _, j := range m.Report.Jobs {
+			if d := m.Live[j.Name]; j.Name == name && d > 0 {
+				text = output(j, d)
+			}
+		}
+		fmt.Print(text)
 	case "clean":
 		w.Set(addr, func(m *Mac) {
 			m.Report.Jobs = slices.DeleteFunc(m.Report.Jobs, func(j report.Job) bool { return j.State != "running" })

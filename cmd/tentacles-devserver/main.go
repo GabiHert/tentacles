@@ -3,6 +3,8 @@
 // is never in the bundle.
 //
 //	TENTACLES_HOME=$(mktemp -d) go run ./cmd/tentacles-devserver
+//
+// jobs@garage-mac.local is there to be added.
 package main
 
 import (
@@ -18,17 +20,11 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"tentacles/internal/desktop"
 	"tentacles/internal/desktop/fakemac"
-	"tentacles/internal/macs"
 	"tentacles/internal/remote"
-	"tentacles/internal/report"
 )
-
-// password is what the fake Macs take.
-const password = "jobs"
 
 func main() {
 	fakemac.Main() // this program is also the fake ssh and friends
@@ -64,7 +60,7 @@ func run() error {
 	if err := os.Setenv("PATH", world.Path()); err != nil {
 		return err
 	}
-	if err := seed(world, home); err != nil {
+	if err := fakemac.Seed(world, home); err != nil {
 		return err
 	}
 
@@ -99,7 +95,7 @@ func run() error {
 		}
 		files.ServeHTTP(w, r)
 	})}
-	fmt.Printf("window   http://%s/\npopover  http://%s/popover.html\nThe fake Macs take the password %q.\n", l.Addr(), l.Addr(), password)
+	fmt.Printf("window   http://%s/\npopover  http://%s/popover.html\nThe fake Macs take the password %q.\n", l.Addr(), l.Addr(), fakemac.Password)
 	go func() {
 		<-ctx.Done()
 		s.Close() // releases who waits for the state
@@ -109,75 +105,4 @@ func run() error {
 		return err
 	}
 	return nil
-}
-
-// seed makes three Macs on the first run, and a fourth that can be added:
-// jobs@garage-mac.local.
-func seed(w *fakemac.World, home string) error {
-	path, err := macs.DefaultPath()
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(path); err == nil {
-		return nil // the last run's are kept
-	}
-	if err := w.SetLatest("0.5.0"); err != nil {
-		return err
-	}
-	now := time.Now()
-	mac := func(mode string) fakemac.Mac {
-		history := make([]float64, 60)
-		for i := range history {
-			history[i] = float64(20 + (i*7)%40)
-		}
-		return fakemac.Mac{PasswordSum: fakemac.Sum(password), LetIn: true, Report: report.Report{
-			Version: "0.5.0", Jobs: []report.Job{}, Extensions: []string{}, Claude: report.Claude{Installed: true},
-			Status: &report.Status{Mode: "working", LidClosed: true, OnAC: true, Version: "0.5.0", Stats: &report.Stats{
-				CPUPercent: 34, Cores: 10, MemoryUsed: 9 << 30, MemoryTotal: 16 << 30, DiskUsed: 5e9, DiskLimit: 20e9,
-				DiskTotal: 500e9, UptimeSeconds: 93600, CPUHistory: history, MemoryHistory: history,
-			}},
-		}}
-	}
-	office := mac("working")
-	office.Report.Extensions = []string{"orbstack"}
-	office.Report.Jobs = []report.Job{
-		{Name: "my-project-2", Project: "my-project", Command: []string{"sh", "-c", "npm ci && npm test"}, State: "running", Started: now.Add(-14 * time.Minute)},
-		{Name: "api-1", Project: "api", Command: []string{"go", "test", "./..."}, State: "failed", ExitCode: 1, Started: now.Add(-2 * time.Hour), Ended: now.Add(-110 * time.Minute)},
-	}
-	office.Output = map[string]string{"my-project-2": "> my-project@1.0.0 test\n> vitest run\n", "api-1": "--- FAIL: TestServer\nFAIL\n"}
-
-	studio := mac("stopped")
-	studio.Report.Version, studio.Report.Status.Version = "0.4.0", "0.4.0"
-	studio.Report.Status.Mode, studio.Report.Status.LidClosed = "stopped", false
-
-	bedroom := mac("working")
-	bedroom.Down = true
-
-	garage := mac("working")
-	garage.LetIn, garage.NotInstalled, garage.Report.Status, garage.Report.Version = false, true, nil, ""
-
-	l := &macs.List{Macs: map[string]remote.Host{}}
-	known := ""
-	for _, m := range []struct {
-		alias string
-		mac   fakemac.Mac
-	}{{"office", office}, {"studio", studio}, {"bedroom", bedroom}} {
-		addr := m.alias + "-mac.local"
-		if err := errors.Join(w.Add(addr, m.mac), l.Add(m.alias, "jobs@"+addr)); err != nil {
-			return err
-		}
-		known += addr + " ssh-ed25519 " + fakemac.KeyBlob(addr) + "\n"
-	}
-	l.Default = "office"
-	if err := w.Add("garage-mac.local", garage); err != nil {
-		return err
-	}
-	ssh := filepath.Join(home, ".ssh")
-	if err := os.MkdirAll(ssh, 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(ssh, "known_hosts"), []byte(known), 0o600); err != nil {
-		return err
-	}
-	return l.Save(path)
 }
