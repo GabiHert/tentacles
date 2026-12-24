@@ -246,6 +246,17 @@ func (w *World) ssh(args []string) int {
 		return w.write(addr, script)
 	case tty:
 		return w.extend(addr, m, script)
+	case strings.Contains(script, "claude -p "):
+		if m.ClaudeFails != "" {
+			return say(1, "%s", m.ClaudeFails)
+		}
+		fmt.Println(`{"type":"result","is_error":false,"result":"ok"}`)
+		return 0
+	case strings.Contains(script, "claude-token.old"):
+		if strings.Contains(script, "mv -f") { // the token was refused
+			w.Set(addr, func(m *Mac) { m.Report.Claude.SignedIn = m.SignedBefore })
+		}
+		return 0
 	case strings.HasPrefix(script, "/bin/sh -c "):
 		return check(m, words(script)[2])
 	}
@@ -353,7 +364,7 @@ func (w *World) write(addr, script string) int {
 		return 1
 	}
 	if strings.Contains(script, "claude-token") {
-		w.Set(addr, func(m *Mac) { m.Report.Claude.SignedIn = true })
+		w.Set(addr, func(m *Mac) { m.SignedBefore, m.Report.Claude.SignedIn = m.Report.Claude.SignedIn, true })
 	}
 	return 0
 }

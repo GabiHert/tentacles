@@ -260,8 +260,12 @@ func (r Client) ClaudeLogin(ctx context.Context, token string) error {
 // write puts content in a private file there, through stdin. dir and path are
 // already quoted for the shell.
 func (r Client) write(ctx context.Context, dir, path, content string) error {
-	args := append(options(), string(r.Host),
-		"umask 077; mkdir -p "+dir+" && cat > "+path)
+	return r.feed(ctx, "umask 077; mkdir -p "+dir+" && cat > "+path, content)
+}
+
+// feed runs a script there with content as its standard input.
+func (r Client) feed(ctx context.Context, script, content string) error {
+	args := append(options(), string(r.Host), script)
 	c := exec.CommandContext(ctx, "ssh", args...)
 	c.Stdin, c.Stdout, c.WaitDelay = strings.NewReader(content), r.Out, waitDelay
 	return r.relay(c)

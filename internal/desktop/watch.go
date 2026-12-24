@@ -40,7 +40,7 @@ type machine struct {
 	asked   time.Time
 	waiters []chan struct{} // closed by the next report that counts
 
-	job          string // the long action under way: update, install, start or clean
+	job          string // the long action under way: update, install, start, clean or signin
 	pulls        int
 	updating     bool // the password was taken and the update is under way
 	updateFailed bool

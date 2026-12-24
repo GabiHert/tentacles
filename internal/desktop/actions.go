@@ -44,7 +44,7 @@ func asError(err error) *Error {
 	}{
 		{remote.ErrPassword, "password"}, {remote.ErrNotAdmin, "notadmin"}, {remote.ErrKeyChanged, "keychanged"},
 		{remote.ErrNoAnswer, "connection"}, {remote.ErrBusy, "busy"}, {remote.ErrBlocked, "blocked"},
-		{remote.ErrMissingPath, "missingpath"},
+		{remote.ErrMissingPath, "missingpath"}, {remote.ErrBadToken, "badtoken"},
 	} {
 		if errors.Is(err, k.err) {
 			code = k.code
@@ -751,7 +751,13 @@ func (s *Service) signIn(in struct{ Mac, Token string }) error {
 	if token == "" || strings.ContainsFunc(token, unicode.IsSpace) {
 		return fail("badtoken", "Paste the whole token.")
 	}
-	err = s.short(m, func(ctx context.Context) error { return s.client(m).ClaudeLogin(ctx, token) })
+	// Claude Code takes a while to answer, so this does not wait in line.
+	release, err := s.claim(m, "signin")
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = s.client(m).SignIn(m.ctx, token)
 	s.after(m)
 	return err
 }

@@ -36,6 +36,10 @@ type Mac struct {
 	NotInstalled bool `json:"not_installed,omitempty"`
 	DelayMS      int  `json:"delay_ms,omitempty"` // of every ssh, scp and rsync
 
+	// ClaudeFails is what Claude Code prints when it is tried and fails.
+	ClaudeFails  string `json:"claude_fails,omitempty"`
+	SignedBefore bool   `json:"signed_before,omitempty"` // before the last token
+
 	// Fail makes a command end badly: ssh, start, cancel, scp, rsync,
 	// prepare or install. The value is what it prints.
 	Fail map[string]string `json:"fail,omitempty"`

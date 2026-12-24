@@ -20,6 +20,7 @@ var (
 	ErrPassword     = errors.New("wrong password")
 	ErrNotAdmin     = errors.New("that user is not an administrator of the Mac")
 	ErrMissingPath  = errors.New("there is no such file or folder on that Mac")
+	ErrBadToken     = errors.New("Claude refused that token")
 )
 
 // Error is a failure on, or on the way to, the other Mac.
