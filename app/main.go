@@ -53,6 +53,13 @@ func main() {
 }
 
 func run() error {
+	cleanUp, err := setUp()
+	if cleanUp != nil {
+		defer cleanUp()
+	}
+	if err != nil {
+		return err
+	}
 	assets, err := fs.Sub(dist, "frontend/dist")
 	if err != nil {
 		return err
@@ -91,15 +98,19 @@ func run() error {
 		Claude:               claude,
 		ClaudeConfig:         claudeapps.OtherConfig(command),
 		Skill:                skill.File,
-		NotificationSettings: native.NotificationSettings,
+		NotificationSettings: native.NotificationSettings(),
 	}
 	if updater != nil { // a nil pointer in an interface is not nil
 		deps.Updater = updater
 	}
 
+	title := "tentacles"
+	if demo {
+		title = "Tentacles Demo"
+	}
 	menubar.Install(a.event)
 	return wails.Run(&options.App{
-		Title: "tentacles", Width: windowWidth, Height: windowHeight, MinWidth: 820, MinHeight: 560,
+		Title: title, Width: windowWidth, Height: windowHeight, MinWidth: 820, MinHeight: 560,
 		StartHidden:      true,
 		BackgroundColour: options.NewRGB(0x0E, 0x15, 0x33),
 		Menu:             a.menu(),
@@ -174,9 +185,9 @@ func (a *app) menu() *menu.Menu {
 
 var released = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
-// updater is nil in a local build, which must not replace itself.
+// updater is nil in a local or demo build, which must not replace itself.
 func (a *app) updater() (*updater, error) {
-	if !released.MatchString(version) {
+	if demo || !released.MatchString(version) {
 		return nil, nil
 	}
 	h, err := home.Dir()

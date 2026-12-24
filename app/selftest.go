@@ -39,6 +39,9 @@ func selftest(a *app) {
 			case "snap":
 				menubar.Snapshot(filepath.Join(dir, rest))
 				time.Sleep(500 * time.Millisecond)
+			case "js": // js <popover or window> <script>: runs in the real page
+				where, script, _ := strings.Cut(rest, " ")
+				log.Printf("selftest: js: %s", menubar.RunJS(where == "popover", script))
 			case "call": // call <action> <json>
 				name, body, _ := strings.Cut(rest, " ")
 				w := httptest.NewRecorder()

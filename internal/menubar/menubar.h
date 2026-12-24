@@ -11,5 +11,6 @@ void mbHidePopover(void);
 void mbSetPopoverHeight(int height);
 void mbSnapshot(const char *prefix);
 void mbClickIcon(void);
+char *mbRunJS(int popover, const char *script);
 
 #endif

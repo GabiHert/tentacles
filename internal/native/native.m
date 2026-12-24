@@ -74,6 +74,8 @@ int nativeNotificationsBlocked(void) {
 	return blocked;
 }
 
+char *nativeBundleID(void) { return strdup(NSBundle.mainBundle.bundleIdentifier.UTF8String ?: ""); }
+
 int nativeLoginItem(void) {
 	if (!hasBundle()) return 0;
 	return SMAppService.mainAppService.status == SMAppServiceStatusEnabled;

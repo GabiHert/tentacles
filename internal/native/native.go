@@ -18,7 +18,11 @@ import (
 )
 
 // NotificationSettings is the System Settings page for this app.
-const NotificationSettings = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=tech.bhlabs.tentacles"
+func NotificationSettings() string {
+	id := C.nativeBundleID()
+	defer C.free(unsafe.Pointer(id))
+	return "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + C.GoString(id)
+}
 
 var (
 	mu     sync.Mutex

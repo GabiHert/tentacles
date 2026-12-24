@@ -332,3 +332,20 @@ void mbSnapshot(const char *prefix) {
 }
 
 void mbClickIcon(void) { onMain(^{ [bar.item.button performClick:nil]; }); }
+
+// mbRunJS returns what the script evaluates to, as text. Not for the main
+// thread, which it waits for.
+char *mbRunJS(int popover, const char *script) {
+	NSString *js = @(script);
+	__block char *out = NULL;
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	dispatch_async(dispatch_get_main_queue(), ^{
+		WKWebView *w = popover ? bar.web : findWebView(bar.window.contentView);
+		[w evaluateJavaScript:js completionHandler:^(id v, NSError *e) {
+			out = strdup([NSString stringWithFormat:@"%@", e ? e.userInfo[@"WKJavaScriptExceptionMessage"] : v].UTF8String);
+			dispatch_semaphore_signal(done);
+		}];
+	});
+	dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+	return out ?: strdup("no answer");
+}
