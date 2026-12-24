@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleName</key><string>Tentacles</string>
+	<key>CFBundleDisplayName</key><string>Tentacles</string>
+	<key>CFBundleIdentifier</key><string>tech.bhlabs.tentacles</string>
+	<key>CFBundleExecutable</key><string>Tentacles Menu Bar</string>
+	<key>CFBundleIconFile</key><string>icon</string>
+	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+	<key>CFBundleVersion</key><string>__VERSION__</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<!-- A menu bar app: no Dock icon until a window opens. -->
+	<key>LSUIElement</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSLocalNetworkUsageDescription</key><string>Tentacles connects to the Macs you added, over your local network.</string>
+</dict>
+</plist>

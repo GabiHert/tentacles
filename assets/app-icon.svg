@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The macOS icon grid: an 824 rounded square inside a 1024 canvas. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0E1533"/>
+  <svg x="212" y="227" width="600" height="570" viewBox="60 76 392 372">
+    <path d="M190 268C150 330 84 318 84 262C84 236 92 222 92 204M322 268C362 330 428 318 428 262C428 236 420 222 420 204M206 290C196 372 150 392 112 372M306 290C316 372 362 392 400 372M236 296C238 360 226 398 196 424M276 296C274 360 286 398 316 424" fill="none" stroke="#FF8570" stroke-width="34" stroke-linecap="round"/>
+    <path d="M256 92C334 92 370 146 370 206C370 262 338 316 256 316C174 316 142 262 142 206C142 146 178 92 256 92Z" fill="#FF8570"/>
+    <circle cx="214" cy="220" r="26" fill="#0C1230"/><circle cx="298" cy="220" r="26" fill="#0C1230"/>
+  </svg>
+</svg>

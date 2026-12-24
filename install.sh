@@ -13,15 +13,16 @@ fail() { echo "tentacles: $*" >&2; exit 1; }
 [ $# -eq 0 ] || [ $# -eq 2 ] || fail "usage: install.sh [<alias> <user@mac.local>]"
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "${tmp:?}"' EXIT
 for f in "$asset" SHA256SUMS; do
-	curl -fsSL --proto '=https' -o "$tmp/$f" "$url/$f" || fail "could not download $f"
+	curl -fsSL --proto '=https' -o "${tmp:?}/${f:?}" "$url/$f" || fail "could not download $f"
 done
-(cd "$tmp" && shasum -a 256 -c SHA256SUMS >/dev/null) || fail "the checksum does not match"
+# The list also has the app's zip, which is not downloaded here.
+(cd "${tmp:?}" && grep "  $asset\$" SHA256SUMS | shasum -a 256 -c >/dev/null) || fail "the checksum does not match"
 
 mkdir -p "$dir"
 chmod 755 "$tmp/$asset"
-mv -f "$tmp/$asset" "$dir/tentacles"
+mv -f "${tmp:?}/${asset:?}" "${dir:?}/tentacles"
 echo "installed: $dir/tentacles ($("$dir/tentacles" version))"
 
 case ":$PATH:" in
