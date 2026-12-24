@@ -22,6 +22,12 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// And for the command on a borrowed Mac, with a stand-in for its guard.
+	if socket := os.Getenv("TEST_GUARD"); socket != "" {
+		daemonSocket = socket
+		main()
+		return
+	}
 	os.Exit(m.Run())
 }
 
@@ -121,10 +127,10 @@ func TestEverythingIsKeptInTentaclesHome(t *testing.T) {
 	if p, err = extensions.Dir(); err != nil || p != filepath.Join(dir, ".config", "tentacles", "extensions") {
 		t.Fatal(p, err)
 	}
-	if capture(t, func() { err = run([]string{"job", "list"}) }); err != nil {
+	if capture(t, func() { err = run([]string{"job", "clean"}) }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".tentacles", "running")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ".tentacles", "jobs")); err != nil {
 		t.Fatal(err)
 	}
 }

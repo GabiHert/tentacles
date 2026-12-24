@@ -34,12 +34,17 @@ type Job struct {
 	Name    string   `json:"name"`
 	Project string   `json:"project"`
 	Command []string `json:"command"`
-	// State is running, cancelling, cancelled, succeeded, failed or interrupted.
+	// State is waiting, running, paused, cancelling, cancelled, succeeded,
+	// failed or interrupted.
 	State    string    `json:"state"`
 	ExitCode int       `json:"exit_code"`
 	Cause    string    `json:"cause,omitempty"` // of an interruption: lid or charger
-	Started  time.Time `json:"started"`
+	Started  time.Time `json:"started,omitzero"`
 	Ended    time.Time `json:"ended,omitzero"`
+	Why      string    `json:"why,omitempty"` // it waits or is paused
+	Queued   time.Time `json:"queued,omitzero"`
+	// OwnFolder is true when its results are in a copy of its own.
+	OwnFolder bool `json:"own_folder,omitempty"`
 }
 
 // Text is the command as the person typed it.
@@ -112,10 +117,17 @@ func Build(src Source) (Report, error) {
 	return r, nil
 }
 
+// QueuedAs says how a job that was just queued is doing.
+func QueuedAs(j jobs.Job) Queued {
+	d := describe(j, nil, true)
+	return Queued{Name: d.Name, State: d.State, Why: d.Why}
+}
+
 // describe turns how the supervisor recorded a job into what happened to it.
 // stops are oldest first, and known is false when the daemon did not give them.
 func describe(j jobs.Job, stops []Stop, known bool) Job {
-	out := Job{Name: j.Name, Project: j.Project, Command: j.Command, State: j.Result, Started: j.Started, Ended: j.Ended}
+	out := Job{Name: j.Name, Project: j.Project, Command: j.Command, State: j.Result, Started: j.Started, Ended: j.Ended,
+		Why: j.Why, Queued: j.Queued, OwnFolder: j.Copy}
 	// Only the last stops are kept. For a job older than them, what stopped it
 	// is unknown, and must not be guessed from a newer one.
 	forgotten := func(t time.Time) bool {
@@ -123,8 +135,11 @@ func describe(j jobs.Job, stops []Stop, known bool) Job {
 	}
 	switch {
 	case j.Result == "running":
-		if j.Cancelling {
+		switch {
+		case j.Cancelling:
 			out.State = "cancelling"
+		case j.Paused:
+			out.State = "paused"
 		}
 	// 137 is how a shell reports that its child was killed, before it is too.
 	case j.Result == "killed" || j.Result == "failed (exit code 137)":

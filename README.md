@@ -76,7 +76,20 @@ tentacles pull dist
 tentacles -m office jobs
 ```
 
-The copy leaves out `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists. Each Mac runs one job at a time. A job killed by the lid does not restart on its own yet.
+The copy leaves out `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists. A job killed by the lid does not restart on its own yet.
+
+### Several jobs at once
+
+Each Mac runs as many jobs at once as fit, up to one per core. The others wait in line, and `tentacles jobs` says why; they start by themselves, also with nobody connected.
+
+- **Memory:** the Mac keeps 2 GB or a fifth of its memory, whichever is more, and subtracts what the job user runs outside any job, such as OrbStack. A job needs what `tentacles run --memory 3` says, or what the same command took when it last succeeded, or else a first guess.
+- **Running short:** macOS has no hard limit per job. When memory or disk runs short, the newest job is paused, and it goes on by itself. A job alone is never paused.
+- **Folders:** a second job of a project, or one that waits, works in its own copy of the files as you sent them. `tentacles pull` reads the latest job's folder, or the one of `--job`.
+- **Stopped:** while the lid is open or the charger is out, waiting jobs stay in line and go on once the Mac works again. After a restart of the Mac, they go on at your next command or when the app asks.
+
+What a job takes is measured over its whole process tree, and cancelling or pausing reaches it all. It does not reach a process that left the tree, its session and the job's folder before being seen and runs a program of macOS, nor what a job asks another program to run, such as a container or a simulator.
+
+`tentacles clean` leaves the folder of a job that has results of its own; `tentacles clean --projects` deletes those too.
 
 `tentacles claude "question"` runs Claude Code on the borrowed Mac and prints JSON. To set it up, run `tentacles extend claude-code` and then `tentacles claude-login`, which stores a token for your account there.
 
@@ -198,7 +211,7 @@ To publish a version, write its notes under `[Unreleased]` in `CHANGELOG.md`, co
 | `internal/ctl` | the socket between the command and the daemon |
 | `internal/macs` | the list of Macs and aliases |
 | `internal/remote` | everything done over SSH, from your Mac |
-| `internal/jobs` | running jobs, on the borrowed Mac |
+| `internal/jobs` | running jobs and the queue, on the borrowed Mac |
 | `internal/stats`, `report` | how busy the borrowed Mac is, and what it tells yours |
 | `internal/extensions` | finding extensions, and the built-in ones |
 | `internal/mcpserver` | the MCP tools |

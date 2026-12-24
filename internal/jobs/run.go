@@ -1,0 +1,372 @@
+package jobs
+
+// The two processes that outlive the command: each job's supervisor, and the
+// dispatcher.
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"time"
+)
+
+// detach starts command in a session of its own, so that it outlives the SSH
+// connection.
+func detach(command []string, last string, out *os.File, extra ...*os.File) error {
+	if len(command) == 0 {
+		return errors.New("nothing to run it with")
+	}
+	args := slices.Clone(command[1:])
+	if last != "" {
+		args = append(args, last)
+	}
+	c := exec.Command(command[0], args...)
+	c.Dir = "/" // never one of the jobs' folders
+	c.Stdout, c.Stderr = out, out
+	c.ExtraFiles = extra
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Process.Release()
+}
+
+// Run runs a job to its end. It is the job's supervisor.
+func (s Store) Run(name string) error {
+	syscall.CloseOnExec(3) // the lock is this process's, not the job's
+	var j Job
+	err := s.change(name, func(x *Job) error {
+		if s.cancelled(name) {
+			x.State, x.Result, x.Started, x.Ended = stateEnded, "cancelled", time.Time{}, time.Now()
+		} else {
+			// Said before the command starts: from here on it is never run again.
+			x.State = stateRunning
+		}
+		j = *x
+		return nil
+	})
+	if err != nil || j.State == stateEnded {
+		return err
+	}
+	// A login shell sets PATH the way the user's own Terminal does.
+	c := exec.Command("/bin/zsh", append([]string{"-lc", `exec "$@"`, "job"}, j.Command...)...)
+	c.Dir = s.Path(j)
+	c.Env = append(os.Environ(), jobVariable+"="+name)
+	c.Stdout, c.Stderr = os.Stdout, os.Stderr
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err = c.Start(); err == nil {
+		pid := c.Process.Pid
+		if err := s.change(name, func(x *Job) error { x.PID, x.PIDStart = pid, startOf(pid); return nil }); err != nil {
+			fmt.Fprintln(os.Stderr, "tentacles:", err)
+		}
+		if s.cancelled(name) { // asked while there was nothing to signal yet
+			s.signal(name, syscall.SIGTERM)
+		}
+		err = c.Wait()
+		// Whatever the job left behind would run without anyone counting it.
+		s.kill(name)
+	}
+	return s.change(name, func(x *Job) error {
+		x.State, x.Paused, x.Why, x.Tree = stateEnded, false, "", nil
+		x.Ended, x.Result = time.Now(), result(err)
+		if s.cancelled(name) {
+			x.Result = "cancelled"
+		}
+		s.learn(*x)
+		return nil
+	})
+}
+
+func result(err error) string {
+	var exit *exec.ExitError
+	if err == nil {
+		return "succeeded"
+	}
+	if !errors.As(err, &exit) {
+		return "failed: " + err.Error()
+	}
+	if ws := exit.Sys().(syscall.WaitStatus); ws.Signaled() {
+		return "killed"
+	}
+	return fmt.Sprintf("failed (exit code %d)", exit.ExitCode())
+}
+
+// tickEvery is how often the dispatcher looks. Tests of the whole program look
+// more often.
+var tickEvery = 3 * time.Second
+
+func (s Store) dispatcherPath() string { return filepath.Join(s.Dir, "dispatcher") }
+
+// kick starts a dispatcher unless one is at work. If it is killed alone, the
+// shell above it brings it back; the guard kills that shell only when no
+// dispatcher runs under it.
+func (s Store) kick() error {
+	if len(s.Dispatch) == 0 || held(s.dispatcherPath()) {
+		return nil
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	// Its complaints, kept short.
+	path := filepath.Join(s.Dir, "dispatcher.log")
+	mode := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 1<<20 {
+		mode |= os.O_TRUNC
+	}
+	out, err := os.OpenFile(path, mode, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	loop := []string{"/bin/sh", "-c", `while [ -x "$0" ]; do "$0" "$@" && exit; sleep 3; done`}
+	return detach(append(loop, s.Dispatch...), "", out)
+}
+
+// Revive starts the dispatcher again when jobs need one, as after a restart of
+// the Mac.
+func (s Store) Revive() error {
+	name, err := s.anyLive()
+	if err != nil || name == "" {
+		return err
+	}
+	return s.kick()
+}
+
+// RunDispatcher looks after the jobs until none runs or waits. Only one does at
+// a time.
+func (s Store) RunDispatcher() error {
+	for {
+		if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(s.dispatcherPath(), os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			return err
+		}
+		// The kernel gives the lock back if this process dies, however it dies.
+		// Someone probing holds it for an instant, so it is tried a few times.
+		for tries := 0; syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; tries++ {
+			if tries == 20 {
+				return f.Close() // another one is at work
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if f.Truncate(0) == nil {
+			fmt.Fprintln(f, os.Getpid())
+		}
+		for {
+			more, err := s.tick()
+			if err != nil {
+				log.Printf("jobs: %v", err)
+			}
+			if !more && err == nil {
+				break
+			}
+			time.Sleep(tickEvery)
+		}
+		f.Close()
+		// A job queued just before the release found this one still running.
+		if more, err := s.pending(); err != nil || !more {
+			return err
+		}
+	}
+}
+
+// pending says whether a job still needs the dispatcher. One still being
+// uploaded does not: queueing it starts one.
+func (s Store) pending() (bool, error) {
+	all, err := s.List()
+	return slices.ContainsFunc(all, func(j Job) bool { return j.live() && j.State != stateCopying }), err
+}
+
+// reconcile brings the files up to date with the supervisors, whatever
+// happened while no dispatcher was looking.
+func (s Store) reconcile() error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(filepath.Join(s.Dir, "jobs"))
+	var orphaned []string
+	for _, e := range entries {
+		alive := held(s.alivePath(e.Name()))
+		j, lerr := s.load(e.Name())
+		if lerr != nil {
+			continue
+		}
+		switch {
+		case j.State == stateCopying && s.abandoned(j):
+			err = errors.Join(err, s.drop(j))
+		case j.State == stateStarting && !alive: // its command never began
+			j.State, j.Started, j.Tries = stateWaiting, time.Time{}, j.Tries+1
+			if j.Tries > 3 {
+				j.State, j.Result, j.Ended = stateEnded, "failed: it could not be started", time.Now()
+			}
+			err = errors.Join(err, s.save(j))
+		case j.State == stateRunning && !alive: // its supervisor died
+			j.State, j.Paused, j.Why, j.Ended = stateEnded, false, "", time.Time{}
+			if s.cancelled(j.Name) {
+				j.Result = "cancelled"
+			}
+			err = errors.Join(err, s.save(j))
+			orphaned = append(orphaned, j.Name)
+		}
+	}
+	unlock()
+	for _, name := range orphaned {
+		s.kill(name) // what it left would run uncounted
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+const stoppedWhy = "the Mac is stopped, or its guard does not answer"
+
+// tick looks at everything once. more is false when nothing is left to do.
+func (s Store) tick() (more bool, err error) {
+	if err := s.reconcile(); err != nil {
+		log.Printf("jobs: %v", err) // the others go on
+	}
+	all, err := s.List()
+	if err != nil {
+		return true, err
+	}
+	var jobs []*Job
+	for _, j := range all {
+		if j.live() && j.State != stateCopying {
+			jobs = append(jobs, &j)
+		}
+	}
+	if len(jobs) == 0 {
+		return false, nil
+	}
+	m := s.machine()
+	// With the lid open nothing starts or resumes.
+	if !m.MayRun() {
+		for _, j := range jobs {
+			if j.State == stateWaiting && j.Why != stoppedWhy {
+				err = errors.Join(err, s.wait(j.Name, stoppedWhy))
+			}
+		}
+		return true, err
+	}
+	processes, err := m.Processes()
+	if err != nil {
+		return true, err
+	}
+	free, err := m.DiskFree(s.Dir)
+	if err != nil {
+		return true, err
+	}
+	r := room{DiskFree: free, CPUs: m.CPUs(), Pressed: m.Pressed(), Used: map[string]int64{}}
+	counted := map[int]bool{}
+	for _, j := range jobs {
+		if j.State != stateRunning && j.State != stateStarting {
+			continue
+		}
+		var tree []Member
+		for pid, p := range members(*j, s.resolved(*j), processes) {
+			counted[pid] = true
+			r.Used[j.Name] += p.Footprint
+			tree = append(tree, Member{pid, p.Start})
+		}
+		if !j.legacy {
+			err = errors.Join(err, s.note(j.Name, tree, r.Used[j.Name]))
+		}
+	}
+	var outside int64
+	for _, p := range processes {
+		if !counted[p.PID] {
+			outside += p.Footprint
+		}
+	}
+	r.Memory = jobsMemory(m.Memory(), outside)
+	return true, errors.Join(err, s.apply(decide(jobs, r, time.Now()), jobs, free))
+}
+
+// note remembers the processes of a job and the most it took.
+func (s Store) note(name string, tree []Member, used int64) error {
+	slices.SortFunc(tree, func(a, b Member) int { return cmp.Compare(a.PID, b.PID) })
+	return s.change(name, func(x *Job) error {
+		if x.State == stateRunning {
+			x.Tree, x.PeakMemory = tree, max(x.PeakMemory, used)
+		}
+		return nil
+	})
+}
+
+// wait records why a job waits, and sets its files aside.
+func (s Store) wait(name, why string) error {
+	return s.change(name, func(x *Job) error {
+		if x.State != stateWaiting {
+			return nil
+		}
+		x.Why = why
+		return s.ownFolder(x)
+	})
+}
+
+func (s Store) apply(p plan, jobs []*Job, free int64) (err error) {
+	if j := p.Pause; j != nil {
+		why := "there was not enough memory for all; it goes on by itself"
+		if free < diskShort {
+			why = "the jobs' disk is almost full; it goes on by itself when there is room"
+		}
+		// Written first: a paused job that nobody remembers would never go on.
+		err = s.change(j.Name, func(x *Job) error {
+			if x.State == stateRunning {
+				x.Paused, x.Why, x.PausedAt = true, why, time.Now()
+			}
+			return nil
+		})
+		if err == nil {
+			s.stop(j.Name)
+			j.Paused = true
+		}
+	}
+	for _, j := range jobs {
+		if j.Paused && j != p.Resume {
+			s.stop(j.Name) // what started since
+		}
+	}
+	// The guard is asked again right before anything starts or goes on.
+	if j := p.Resume; j != nil && s.machine().MayRun() {
+		s.signal(j.Name, syscall.SIGCONT)
+		err = errors.Join(err, s.change(j.Name, func(x *Job) error { x.Paused, x.Why = false, ""; return nil }))
+	}
+	for _, j := range p.Start {
+		if !s.machine().MayRun() {
+			break
+		}
+		err = errors.Join(err, s.begin(j.Name))
+	}
+	for _, j := range jobs {
+		if j.State == stateWaiting && j.Why != "" {
+			err = errors.Join(err, s.wait(j.Name, j.Why))
+		}
+	}
+	return err
+}
+
+// begin starts a waiting job.
+func (s Store) begin(name string) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	j, err := s.load(name)
+	if err != nil || j.State != stateWaiting || s.cancelled(name) {
+		return err
+	}
+	return s.spawn(&j)
+}

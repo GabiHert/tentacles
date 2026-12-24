@@ -113,3 +113,25 @@ func TestCheckMacSaysItStartsThings(t *testing.T) {
 		t.Error(d)
 	}
 }
+
+// A job that does not fit waits its turn, and the model is told why.
+func TestRunAndPullOfSeveralJobs(t *testing.T) {
+	t.Setenv("TENTACLES_HOME", t.TempDir())
+	cs := connect(t, `case "$last" in
+*"job reserve"*) echo '{"name":"a-1","folder":".tentacles/projects/a"}' ;;
+*"job queue '--memory=3'"*) echo '{"name":"a-1","state":"waiting","why":"needs 3.0 GB of memory, 1.0 GB are free"}' ;;
+*"job folder '--job=a-1'"*) echo '{"job":"a-1","folder":".tentacles/projects/a"}' ;;
+*) echo "unexpected $last" >&2; exit 1 ;;
+esac`)
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "rsync"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	dir := t.TempDir()
+	if s, bad := use(t, cs, "run_job", map[string]any{"project_dir": dir, "command": []string{"make"}, "memory_gb": 3}); bad ||
+		!strings.Contains(s, "a-1") || !strings.Contains(s, "waiting: needs 3.0 GB of memory") {
+		t.Fatal(s, bad)
+	}
+	if s, bad := use(t, cs, "pull_result", map[string]any{"project_dir": dir, "path": "dist", "job": "a-1"}); bad {
+		t.Fatal(s)
+	}
+}

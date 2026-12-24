@@ -83,6 +83,10 @@ type Client struct {
 	// password or needed none, and the work begins. It is not called when the
 	// password is typed in a terminal.
 	Accepted func()
+	// Memory is how many GB a job started now needs, or 0 to let the Mac
+	// guess. Job picks whose folder Pull reads; empty means the latest.
+	Memory float64
+	Job    string
 	// Binary is the tentacles command to copy there and to answer ssh's
 	// password question; empty means the program that is running.
 	Binary string

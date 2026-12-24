@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	homedir "tentacles/internal/home"
 	"tentacles/internal/report"
@@ -101,56 +102,133 @@ func (r Client) Output(ctx context.Context, name string, lines int) (string, err
 // ShellCommand runs a command line typed as one string.
 func ShellCommand(text string) []string { return []string{"sh", "-c", text} }
 
-// StartJob copies the project folder, starts cmd there and returns the name
-// of the job.
+// StartJob copies the project folder, puts cmd in line there and returns the
+// name of the job.
 func (r Client) StartJob(ctx context.Context, cmd []string) (string, error) {
-	name, _, err := r.startJob(ctx, cmd)
-	return name, err
+	q, err := r.QueueJob(ctx, cmd)
+	return q.Name, err
+}
+
+// QueueJob is StartJob that also says whether the job runs or why it waits.
+func (r Client) QueueJob(ctx context.Context, cmd []string) (report.Queued, error) {
+	q, _, err := r.startJob(ctx, cmd)
+	return q, err
 }
 
 // Run is StartJob for the command line.
 func (r Client) Run(ctx context.Context, cmd []string) error {
-	name, stderr, err := r.startJob(ctx, cmd)
+	q, stderr, err := r.startJob(ctx, cmd)
 	r.print(stderr)
 	if err == nil {
-		r.say(name)
+		r.say(q.Name)
+		if q.Why != "" {
+			r.print("waiting: " + q.Why + "\n")
+		}
 	}
 	return err
 }
 
-func (r Client) startJob(ctx context.Context, cmd []string) (name, stderr string, err error) {
+// unknown says that the other Mac is too old to know a job command.
+func unknown(stderr, command string) bool {
+	return strings.Contains(stderr, "unknown job command: "+command)
+}
+
+// jobsFolder is a folder that jobs work in there, inside the home folder. It
+// goes into command lines, so nothing else is taken.
+var jobsFolder = regexp.MustCompile(`^\.tentacles/projects/(\.copies/)?[a-z0-9][a-z0-9_.-]*$`)
+
+func checkFolder(folder string) error {
+	if !jobsFolder.MatchString(folder) || strings.Contains(folder, "..") {
+		return fmt.Errorf("the other Mac named an unexpected folder: %q", folder)
+	}
+	return nil
+}
+
+func (r Client) startJob(ctx context.Context, cmd []string) (q report.Queued, stderr string, err error) {
 	dir, err := r.projectDir()
 	if err != nil {
-		return "", "", err
+		return q, "", err
 	}
 	project, err := ProjectName(dir)
 	if err != nil {
-		return "", "", err
+		return q, "", err
 	}
 	// Warnings are kept from every step, also from those that work.
+	var warnings strings.Builder
+	out, said, err := r.capture(ctx, job("reserve", project))
+	if err != nil && unknown(said, "reserve") {
+		return r.startOneAtATime(ctx, dir, project, cmd)
+	}
+	warnings.WriteString(said)
+	if err != nil {
+		return q, warnings.String(), err
+	}
+	var place report.Reservation
+	if err := json.Unmarshal([]byte(out), &place); err != nil {
+		return q, warnings.String(), fmt.Errorf("the other Mac gave no place for the job: %w", err)
+	}
+	if err := checkFolder(place.Folder); err != nil {
+		return q, warnings.String(), err
+	}
+	said, err = r.upload(ctx, dir, place.Folder)
+	warnings.WriteString(said)
+	if err != nil {
+		// Also when this was given up on: the place would stay taken.
+		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		_, _, _ = r.capture(undo, job("forget", place.Name))
+		return q, warnings.String(), err
+	}
+	args := []string{"--", place.Name}
+	if r.Memory > 0 {
+		args = append([]string{fmt.Sprintf("--memory=%g", r.Memory)}, args...)
+	}
+	out, said, err = r.capture(ctx, job("queue", append(args, cmd...)...))
+	warnings.WriteString(said)
+	if err != nil {
+		return q, warnings.String(), err
+	}
+	if err := json.Unmarshal([]byte(out), &q); err != nil {
+		return q, warnings.String(), fmt.Errorf("the answer of the other Mac cannot be read: %w", err)
+	}
+	// Only a convenience: the job is in line whether or not this is saved.
+	_ = saveProject(project, dir)
+	return q, warnings.String(), nil
+}
+
+// startOneAtATime is for a Mac of the version before: it runs one job, and
+// refuses while one runs.
+func (r Client) startOneAtATime(ctx context.Context, dir, project string, cmd []string) (q report.Queued, stderr string, err error) {
 	var warnings strings.Builder
 	_, said, err := r.capture(ctx, job("ready", project))
 	warnings.WriteString(said)
 	if err != nil {
-		return "", warnings.String(), err
+		return q, warnings.String(), err
 	}
-	args, err := uploadArgs(ctx, dir, string(r.Host)+":"+home+"/projects/"+project+"/")
-	if err != nil {
-		return "", "", err
-	}
-	said, err = rsync(ctx, args)
+	said, err = r.upload(ctx, dir, home+"/projects/"+project)
 	warnings.WriteString(said)
 	if err != nil {
-		return "", warnings.String(), fmt.Errorf("copying the project failed: %w", err)
+		return q, warnings.String(), err
 	}
 	out, said, err := r.capture(ctx, job("start", append([]string{project}, cmd...)...))
 	warnings.WriteString(said)
 	if err != nil {
-		return "", warnings.String(), err
+		return q, warnings.String(), err
 	}
-	// Only a convenience: the job has started whether or not this is saved.
 	_ = saveProject(project, dir)
-	return strings.TrimSpace(out), warnings.String(), nil
+	return report.Queued{Name: strings.TrimSpace(out), State: "running"}, warnings.String(), nil
+}
+
+// upload mirrors the project folder into a folder there.
+func (r Client) upload(ctx context.Context, dir, folder string) (stderr string, err error) {
+	args, err := uploadArgs(ctx, dir, string(r.Host)+":"+folder+"/")
+	if err != nil {
+		return "", err
+	}
+	if stderr, err = rsync(ctx, args); err != nil {
+		return stderr, fmt.Errorf("copying the project failed: %w", err)
+	}
+	return stderr, nil
 }
 
 func rsync(ctx context.Context, args []string) (stderr string, err error) {
@@ -217,6 +295,28 @@ func (r Client) pull(ctx context.Context, project, path string) (stderr string, 
 	if !projectName.MatchString(project) {
 		return "", fmt.Errorf("invalid project name: %q", project)
 	}
+	// Where the results are: a job may have worked in a folder of its own.
+	folder := home + "/projects/" + project
+	args := []string{project}
+	if r.Job != "" {
+		args = append([]string{"--job=" + r.Job}, args...)
+	}
+	out, said, err := r.capture(ctx, job("folder", args...))
+	switch {
+	case err != nil && unknown(said, "folder"): // an older Mac has one folder per project
+		said = ""
+	case err != nil:
+		return said, err
+	case out != "":
+		var f report.Folder
+		if err := json.Unmarshal([]byte(out), &f); err != nil {
+			return said, fmt.Errorf("the answer of the other Mac cannot be read: %w", err)
+		}
+		if err := checkFolder(f.Folder); err != nil {
+			return said, err
+		}
+		folder = f.Folder
+	}
 	path = filepath.Clean(path)
 	if strings.ContainsAny(path, " '\"\\$`*?[]()&;|<>\n") {
 		return "", errors.New("the path has characters the copy does not accept")
@@ -224,8 +324,9 @@ func (r Client) pull(ctx context.Context, project, path string) (stderr string, 
 	if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(path)), 0o755); err != nil {
 		return "", err
 	}
-	return rsync(ctx, []string{"-az", "-e", remoteShell(),
-		string(r.Host) + ":" + home + "/projects/" + project + "/" + path, filepath.Join(dir, filepath.Dir(path)) + "/"})
+	copied, err := rsync(ctx, []string{"-az", "-e", remoteShell(),
+		string(r.Host) + ":" + folder + "/" + path, filepath.Join(dir, filepath.Dir(path)) + "/"})
+	return said + copied, err
 }
 
 // Check is whether one extension works there.

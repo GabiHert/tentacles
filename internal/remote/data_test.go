@@ -102,7 +102,7 @@ func project(t *testing.T) string {
 
 func TestStartJobRemembersTheFolder(t *testing.T) {
 	f := newFake(t)
-	f.write("ssh.sh", `case "$last" in *"job start"*) echo my-project-0102-030405 ;; esac`)
+	f.write("ssh.sh", olderMac)
 	r := f.client()
 	r.Dir = project(t)
 	name, err := r.StartJob(t.Context(), ShellCommand("npm ci && npm test"))
@@ -139,9 +139,8 @@ func TestPullTo(t *testing.T) {
 	if err := r.PullTo(t.Context(), "other", "out/model.pt"); err != nil {
 		t.Fatal(err)
 	}
-	c := f.calls()
-	if !strings.HasSuffix(c[0], "[jobs@office-mac.local:.tentacles/projects/other/out/model.pt] ["+r.Dir+"/out/]") {
-		t.Fatal(c)
+	if l := f.last("rsync", ""); !strings.HasSuffix(l, "[jobs@office-mac.local:.tentacles/projects/other/out/model.pt] ["+r.Dir+"/out/]") {
+		t.Fatal(f.calls())
 	}
 	for _, bad := range [][2]string{{"../x", "a"}, {"a b", "a"}, {"p", "../a"}, {"p", "a;b"}} {
 		if err := r.PullTo(t.Context(), bad[0], bad[1]); err == nil {
@@ -207,7 +206,7 @@ func TestTentaclesHomeKeepsSSHAway(t *testing.T) {
 	f := newFake(t)
 	r := f.client()
 	r.Dir = project(t)
-	f.write("ssh.sh", `case "$last" in *"job start"*) echo x-1 ;; esac`)
+	f.write("ssh.sh", olderMac)
 	if _, err := r.StartJob(t.Context(), []string{"true"}); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +329,7 @@ func TestShellCommand(t *testing.T) {
 
 func TestRunShowsWarningsWhenItWorks(t *testing.T) {
 	f := newFake(t)
-	f.write("ssh.sh", `case "$last" in *"job ready"*) echo 'warning: ready' >&2 ;; *) echo 'warning: start' >&2; echo x-1 ;; esac`)
+	f.write("ssh.sh", `case "$last" in *"job reserve"*) echo 'tentacles: unknown job command: reserve' >&2; exit 1 ;; *"job ready"*) echo 'warning: ready' >&2 ;; *) echo 'warning: start' >&2; echo x-1 ;; esac`)
 	f.write("rsync.sh", `echo 'warning: copy' >&2`)
 	r := f.client()
 	r.Dir = project(t)

@@ -22,7 +22,7 @@ const (
 	maxOutput   = 50_000 // bytes, to spare the model's context
 )
 
-const instructions = `Runs heavy jobs on Macs lent by other people. A Mac takes jobs only in mode "working" (lid closed, on charger). "stopped" means someone is using it, and running jobs were killed on purpose: tell the user instead of retrying. "maintenance" takes jobs, but the owner's protection is paused. "no answer" means asleep, off the network or waiting for a password after a restart. Never send secrets, and ask before sending code that looks like it belongs to the user's employer.`
+const instructions = `Runs heavy jobs on Macs lent by other people. A Mac takes jobs only in mode "working" (lid closed, on charger). It runs as many jobs at once as fit; the others wait in line and start by themselves, so do not send one again because it waits. "stopped" means someone is using it, and running jobs were killed on purpose: tell the user instead of retrying. "maintenance" takes jobs, but the owner's protection is paused. "no answer" means asleep, off the network or waiting for a password after a restart. Never send secrets, and ask before sending code that looks like it belongs to the user's employer.`
 
 type Mac struct {
 	Mac string `json:"mac,omitempty" jsonschema:"alias of the Mac; empty for the default one"`
@@ -32,6 +32,7 @@ type runInput struct {
 	Mac
 	ProjectDir string   `json:"project_dir" jsonschema:"absolute path of the local project folder to copy"`
 	Command    []string `json:"command" jsonschema:"command and arguments, run in the project folder without a shell; for shell syntax use [\"sh\",\"-c\",\"...\"]"`
+	MemoryGB   float64  `json:"memory_gb,omitempty" jsonschema:"how much memory the job needs, in GB; leave out to let the Mac learn it"`
 }
 
 type logsInput struct {
@@ -49,6 +50,7 @@ type pullInput struct {
 	Mac
 	ProjectDir string `json:"project_dir" jsonschema:"absolute path of the same local project folder used in run_job"`
 	Path       string `json:"path" jsonschema:"file or folder inside the project, such as dist"`
+	Job        string `json:"job,omitempty" jsonschema:"the job that made it; empty for the project's latest"`
 }
 
 type claudeInput struct {
@@ -80,12 +82,15 @@ func New(version string, load Loader) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "run_job", Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &yes},
-		Description: "Copy a local project folder to a Mac and start a command there, directly on macOS and not in a container. Returns the job name at once; follow it with list_jobs and job_logs. Git data, .env files, node_modules and ignored files are not copied. One job at a time per Mac. Only change files inside the project folder unless the user asks otherwise."},
+		Description: "Copy a local project folder to a Mac and start a command there, directly on macOS and not in a container. Returns the job name at once, and \"waiting: why\" when it has to wait its turn; follow it with list_jobs and job_logs. Git data, .env files, node_modules and ignored files are not copied. A second job of a project, or one that waits, works in its own copy of the folder. Only change files inside the project folder unless the user asks otherwise."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, any, error) {
 			if len(in.Command) == 0 {
 				return nil, nil, errors.New("command is required")
 			}
-			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error { return r.Run(ctx, in.Command) })
+			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error {
+				r.Memory = max(in.MemoryGB, 0)
+				return r.Run(ctx, in.Command)
+			})
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "list_jobs", Annotations: readOnly,
@@ -104,7 +109,7 @@ func New(version string, load Loader) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "cancel_job", Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no},
-		Description: "Kill a running job. Its output is kept. Only when the user asks."},
+		Description: "Kill a running job, or take a waiting one out of the line. Its output is kept. Only when the user asks."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in cancelInput) (*mcp.CallToolResult, any, error) {
 			return call(load, in.Mac, "", func(r remote.Client) error { return r.Cancel(ctx, in.Job) })
 		})
@@ -112,7 +117,10 @@ func New(version string, load Loader) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "pull_result", Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no},
 		Description: "Bring a file or folder a job produced back into the local project folder, overwriting files of the same name."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in pullInput) (*mcp.CallToolResult, any, error) {
-			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error { return r.Pull(ctx, in.Path) })
+			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error {
+				r.Job = in.Job
+				return r.Pull(ctx, in.Path)
+			})
 		})
 
 	// Not read-only: a check may start what it checks, and pull a test image.

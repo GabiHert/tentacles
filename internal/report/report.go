@@ -43,6 +43,27 @@ const LidOpenExit = 3
 // MaxStops is how many stops the daemon keeps.
 const MaxStops = 20
 
+// Reservation is what "job reserve" prints: the name of a new job and where to
+// send its files, inside the home folder.
+type Reservation struct {
+	Name   string `json:"name"`
+	Folder string `json:"folder"`
+}
+
+// Queued is what "job queue" prints: whether the job runs, or why it waits.
+type Queued struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Why   string `json:"why,omitempty"`
+}
+
+// Folder is what "job folder" prints: where a job's results are, inside the
+// home folder.
+type Folder struct {
+	Job    string `json:"job"`
+	Folder string `json:"folder"`
+}
+
 // Stop is a time the daemon stopped the jobs.
 type Stop struct {
 	At    time.Time `json:"at"`

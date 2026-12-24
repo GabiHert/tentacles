@@ -57,11 +57,12 @@ Extensions, to add software to a Mac:
   check                          check that the installed ones work, starting what is not running
 
 Jobs:
-  run -- <command>               copy the current folder and run the command there
+  run [--memory GB] -- <command> copy the current folder and run the command there,
+                                 now if it fits or when its turn comes
   jobs                           list the jobs
   logs [-f] [job]                show the output (the latest job's if not named)
-  cancel <job>                   kill a job
-  pull <path>                    bring a result back into the project
+  cancel <job>                   kill a job, or take it out of the line
+  pull [--job <job>] <path>      bring a result back into the project
   clean [--projects]             delete finished jobs and, if asked, project copies
 
 Claude:
@@ -334,14 +335,17 @@ func runJob(args []string) error {
 	if err != nil {
 		return err
 	}
-	s := jobs.Store{Dir: filepath.Join(dir, ".tentacles"), Supervise: []string{self, "job", "supervise"}}
+	s := jobStore(dir, self)
 	if len(args) == 0 {
 		return errors.New("missing job command")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "list":
+		revive(s)
 		return s.Print(os.Stdout)
+	case "dispatch":
+		return s.RunDispatcher()
 	case "allowed":
 		return allowed()
 	case "logs":
@@ -358,7 +362,40 @@ func runJob(args []string) error {
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		return s.Clean(*projects)
+		kept, err := s.Clean(*projects)
+		if kept > 0 {
+			fmt.Fprintf(os.Stderr, "%d job(s) have results in a folder of their own, which stayed. Bring them with: "+
+				"tentacles pull --job <job> <path>. To delete those folders too: tentacles clean --projects\n", kept)
+		}
+		return err
+	case "queue":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		memory := fs.Float64("memory", 0, "GB")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() < 2 {
+			return errors.New("missing name or command")
+		}
+		j, err := s.Queue(fs.Arg(0), fs.Args()[1:], int64(*memory*1e9))
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(report.QueuedAs(j))
+	case "folder":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		job := fs.String("job", "", "")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		folder, name, warning, err := s.Folder(fs.Arg(0), *job)
+		if err != nil {
+			return err
+		}
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, "tentacles:", warning)
+		}
+		return json.NewEncoder(os.Stdout).Encode(report.Folder{Job: name, Folder: ".tentacles/" + folder})
 	}
 	if len(rest) == 0 {
 		return errors.New("missing name")
@@ -378,6 +415,17 @@ func runJob(args []string) error {
 			fmt.Println(name)
 		}
 		return err
+	case "reserve":
+		if err := allowed(); err != nil {
+			return err
+		}
+		j, err := s.Reserve(rest[0])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(report.Reservation{Name: j.Name, Folder: ".tentacles/" + j.Folder})
+	case "forget":
+		return s.Forget(rest[0])
 	case "supervise":
 		return s.Run(rest[0])
 	case "cancel":
@@ -386,9 +434,26 @@ func runJob(args []string) error {
 	return fmt.Errorf("unknown job command: %s", cmd)
 }
 
+// jobStore is the jobs of this Mac. Supervisors and the dispatcher are this
+// command, whose path the guard spares; the guard is asked before anything
+// starts.
+func jobStore(dir, self string) jobs.Store {
+	return jobs.Store{Dir: filepath.Join(dir, ".tentacles"), Err: os.Stderr,
+		Supervise: []string{self, "job", "supervise"}, Dispatch: []string{self, "job", "dispatch"},
+		Machine: jobs.ThisMac{Allowed: func() bool { return allowed() == nil }}}
+}
+
+// revive starts the dispatcher again if jobs need it, as after a restart. It
+// is only a convenience of whatever was asked.
+func revive(s jobs.Store) {
+	if err := s.Revive(); err != nil {
+		fmt.Fprintln(os.Stderr, "tentacles:", err)
+	}
+}
+
 // allowed refuses work while the owner may be using the Mac.
 func allowed() error {
-	s, err := ctl.Call(ctl.Socket, "status")
+	s, err := ctl.Call(daemonSocket, "status")
 	if err != nil {
 		return err
 	}
@@ -404,6 +469,11 @@ func printReport() error {
 	if err != nil {
 		return err
 	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	revive(jobStore(dir, self)) // the app asks often: waiting jobs are not forgotten
 	r, err := report.Build(report.Source{Version: version, Home: dir,
 		Status: func() (report.Status, error) { return ctl.Call(daemonSocket, "status") }})
 	if err != nil {
@@ -482,13 +552,16 @@ func installSkill() (string, error) {
 func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) error {
 	switch cmd {
 	case "run":
-		if len(args) > 0 && args[0] == "--" {
-			args = args[1:]
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		memory := fs.Float64("memory", 0, "GB the job needs")
+		if err := fs.Parse(args); err != nil {
+			return err
 		}
-		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			return errors.New("usage: tentacles run -- npm test")
+		if fs.NArg() == 0 || *memory < 0 {
+			return errors.New("usage: tentacles run [--memory GB] -- npm test")
 		}
-		return r.Run(ctx, args)
+		r.Memory = *memory
+		return r.Run(ctx, fs.Args())
 	case "extend":
 		return extend(ctx, r, args)
 	case "clean":
@@ -508,14 +581,22 @@ func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) 
 			return errors.New("usage: tentacles logs [-f] [job]")
 		}
 		return r.Logs(ctx, fs.Arg(0), 0, *follow)
-	case "cancel", "pull":
+	case "cancel":
 		if len(args) != 1 {
-			return fmt.Errorf("tentacles %s needs one argument", cmd)
+			return errors.New("tentacles cancel needs one argument")
 		}
-		if cmd == "cancel" {
-			return r.Cancel(ctx, args[0])
+		return r.Cancel(ctx, args[0])
+	case "pull":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		job := fs.String("job", "", "the job that made it")
+		if err := fs.Parse(args); err != nil {
+			return err
 		}
-		return r.Pull(ctx, args[0])
+		if fs.NArg() != 1 {
+			return errors.New("usage: tentacles pull [--job <job>] <path>")
+		}
+		r.Job = *job
+		return r.Pull(ctx, fs.Arg(0))
 	case "claude":
 		if len(args) == 0 {
 			return errors.New(`usage: tentacles claude "what to do"`)
