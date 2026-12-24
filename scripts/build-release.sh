@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a release into build/release: the app's zip, the command on its own (for install.sh and
-# borrowed Macs) and one SHA256SUMS with both. It does not publish; scripts/release.sh does.
+# borrowed Macs) and a checksum list for each. It does not publish; scripts/release.sh does.
 # Usage: scripts/build-release.sh v1.2.3
 #
 # Signing, from the environment:
@@ -56,7 +56,9 @@ fi
 
 cp "${APP_PATH:?}/Contents/MacOS/${COMMAND:?}" "${OUT:?}/${command_name:?}"
 codesign --verify --strict "$OUT/$command_name" || die "the command's signature does not hold outside the app"
-(cd "${OUT:?}" && shasum -a 256 "$zip_name" "$command_name" >SHA256SUMS)
+# Two lists: every installer of the command checks the whole of SHA256SUMS, so it must not name the
+# zip. The app's updater reads the other.
+(cd "${OUT:?}" && shasum -a 256 "$command_name" >SHA256SUMS && shasum -a 256 "$zip_name" >"$APP_NAME-SHA256SUMS")
 log "done:"
 ls -l "$OUT"
 cat "$OUT/SHA256SUMS"

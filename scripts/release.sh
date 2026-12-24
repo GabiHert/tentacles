@@ -10,10 +10,12 @@
 #      The release is refused without them.
 #   3. Tests: $TEST_CMD.
 #   4. Changelog promoted: [Unreleased] moves under "## [X.Y.Z] - date", so the build embeds it.
-#   5. Build: scripts/build-release.sh (zip + SHA256SUMS; signing from the environment).
+#   5. Build: scripts/build-release.sh (zip, command and their checksums; signing from the
+#      environment).
 #   6. Commit the changelog, tag, push the branch and the tag, then create the GitHub Release with
-#      both files, using the changelog section as the release notes.
+#      the four files, using the changelog section as the release notes.
 # A failure before step 6 leaves no tag, push or release behind, and CHANGELOG.md is put back.
+# A failure after the tag removes nothing and prints the commands that finish the release.
 # From the release-updater skill (~/.claude/skills/release-updater).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -79,9 +81,6 @@ if ! git diff --quiet -- CHANGELOG.md; then
 fi
 rm -f "${cl_backup:?}"
 cl_backup=""
-git tag -a "$tag" -m "$APP_NAME $tag"
-git push -q origin "$BRANCH"
-git push -q origin "$tag"
 
 notes="Built and signed on the developer's Mac with make release."
 if ! codesign -dvv "$APP_PATH" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]'; then
@@ -93,7 +92,27 @@ case "$tag" in *-*) prerelease=(--prerelease) ;; esac
   cat "$notes_file"
   printf '\n---\n%s\n' "$notes"
 } >"$notes_file.full"
-gh release create "$tag" build/release/* --repo "$REPO" --title "$APP_NAME $tag" --verify-tag \
-  --notes-file "$notes_file.full" ${prerelease[@]+"${prerelease[@]}"}
+publish=(gh release create "$tag" build/release/* --repo "$REPO" --title "$APP_NAME $tag" --verify-tag
+  --notes-file "$notes_file.full" ${prerelease[@]+"${prerelease[@]}"})
+
+git tag -a "$tag" -m "$APP_NAME $tag"
+# Past the tag nothing is undone or removed: a failure says what is left to run.
+left=3
+finish_by_hand() {
+  [ "$left" -gt 0 ] || return 0
+  echo "release: $tag is tagged and not published. Nothing was removed. Finish it in $PWD with:"
+  [ "$left" -lt 3 ] || printf '  git push origin %q\n' "$BRANCH"
+  [ "$left" -lt 2 ] || printf '  git push origin %q\n' "$tag"
+  printf '  GH_TOKEN="$(gh auth token -u %q)"' "$GH_ACCOUNT"
+  printf ' %q' "${publish[@]}"
+  echo
+}
+trap finish_by_hand EXIT
+git push -q origin "$BRANCH"
+left=2
+git push -q origin "$tag"
+left=1
+"${publish[@]}"
+left=0
 rm -f "${notes_file:?}" "${notes_file:?}.full"
 log "published https://github.com/$REPO/releases/tag/$tag"
