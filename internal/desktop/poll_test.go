@@ -306,3 +306,35 @@ func TestARefreshOfARemovedMacReturns(t *testing.T) {
 		<-done
 	}
 }
+
+// Asking the menu bar whether it is visible goes to the main thread, and the
+// main thread may at that moment be asking the service something, or closing
+// it.
+func TestAVisibleThatWaitsForTheMainThreadBlocksNothing(t *testing.T) {
+	r := newRig(t)
+	asked, main := make(chan struct{}, 1), make(chan struct{})
+	s := r.start(func(d *Deps) {
+		d.Visible = func() bool {
+			select {
+			case asked <- struct{}{}:
+			default:
+			}
+			<-main
+			return false
+		}
+	})
+	defer close(main)
+	<-asked
+	done := make(chan struct{})
+	go func() {
+		s.Shown()
+		s.State()
+		s.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("deadlock")
+	}
+}

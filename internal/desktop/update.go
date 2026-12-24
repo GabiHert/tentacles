@@ -59,7 +59,7 @@ func (s *Service) checkDue() {
 		s.spawn(func() { s.lookForUpdate(s.ctx, false) })
 	}
 	if s.cfg.AutoUpdate && u.view().State == "new" && u.tried != u.status.Latest &&
-		!s.d.Visible() && s.acting == 0 && s.setup == nil {
+		!s.visible && s.acting == 0 && s.setup == nil {
 		u.tried = u.status.Latest
 		s.spawn(func() {
 			if err := s.d.Updater.Start(); err != nil {

@@ -54,9 +54,14 @@ func (s *Service) watch() {
 	t := time.NewTicker(s.d.Tick)
 	defer t.Stop()
 	for {
+		visible, ok := s.askVisible()
+		if !ok {
+			return
+		}
 		s.mu.Lock()
+		s.visible = visible
 		every := hiddenEvery
-		if s.d.Visible() {
+		if visible {
 			every, s.opened = visibleEvery, s.d.Now()
 		}
 		s.pollDue(every)
@@ -70,6 +75,20 @@ func (s *Service) watch() {
 		}
 		s.reload()
 		s.look()
+	}
+}
+
+// askVisible asks without holding anything: the app answers on its main
+// thread, which may be inside Shown or Close right then. ok is false when the
+// service closed first; the question is then left behind to be answered.
+func (s *Service) askVisible() (visible, ok bool) {
+	answer := make(chan bool, 1)
+	go func() { answer <- s.d.Visible() }()
+	select {
+	case v := <-answer:
+		return v, true
+	case <-s.ctx.Done():
+		return false, false
 	}
 }
 
