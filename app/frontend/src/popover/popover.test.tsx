@@ -1,0 +1,131 @@
+import { act } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { bedroom, job, office, state, studio } from '../scenes/data';
+import { click, disabled, fail, has, lacks, mount } from '../test/harness';
+import { Popover } from './Popover';
+
+const one = (first = job('a1', 'npm ci && npm test', 'my-project', 'running', 12)) => office({ jobs: [first] });
+const base = (more = {}) => state({ macs: [one(), studio({ stats: undefined }), bedroom()], ...more });
+const popover = (s: ReturnType<typeof state>, handlers = {}) => mount((st) => <Popover state={st} />, s, handlers);
+
+describe('popover', () => {
+  it('cancels a job after asking', async () => {
+    const p = popover(base());
+    await click('Cancel');
+    has('Cancel this job? Its output is kept.');
+    await click('Keep running');
+    has('running for 12 min');
+    expect(p.sent('cancelJob')).toEqual([]);
+    await click('Cancel');
+    await click('Cancel job');
+    expect(p.sent('cancelJob')).toEqual([{ mac: 'office', job: 'a1' }]);
+    await p.update(base({ macs: [one(job('a1', 'npm ci && npm test', 'my-project', 'cancelled', 12))] }));
+    has('my-project, cancelled after 12 min');
+    has('Ready for a job.');
+  });
+
+  it('pauses, and asks before ending maintenance with the lid open', async () => {
+    const p = popover(base());
+    await click('Pause for 1 hour');
+    await p.update(base({ macs: [office({ mode: 'maintenance' }), studio({ mode: 'maintenance', maintenanceUntil: undefined }), bedroom()] }));
+    await click('End maintenance');
+    await click(/^studio/);
+    await click('End maintenance');
+    has('unsaved work');
+    await click('End it');
+    await click(/^bedroom/);
+    await click('Try again');
+    expect(p.calls.filter(([a]) => ['pause', 'resume', 'refresh'].includes(a))).toEqual([
+      ['pause', { mac: 'office' }], ['resume', { mac: 'office' }], ['resume', { mac: 'studio' }], ['refresh', { mac: 'bedroom' }],
+    ]);
+  });
+
+  it('opens the window where each button says', async () => {
+    const p = popover(base());
+    await click('Settings');
+    await click('Output');
+    await click('Details');
+    await click('Add a Mac');
+    await click('Open tentacles');
+    expect(p.sent('openWindow')).toEqual([
+      { view: 'mac', tab: 'settings' },
+      { view: 'mac', mac: 'office', tab: 'jobs', job: 'a1' },
+      { view: 'mac', mac: 'office', tab: 'overview' },
+      { view: 'setup' },
+      { view: 'mac' },
+    ]);
+  });
+
+  it('sends a repair to the window, which can ask for the password', async () => {
+    const p = popover(base({ macs: [office({ mode: 'unprotected' })] }));
+    await click('Repair');
+    expect(p.sent('openWindow')).toEqual([{ view: 'mac', mac: 'office', tab: 'overview', dialog: 'repair' }]);
+  });
+
+  it('names an outdated Mac and a changed key, and blocks their jobs', async () => {
+    const p = popover(base({ macs: [office({ mode: 'outdated' }), studio({ mode: 'keychanged' })] }));
+    has('needs update');
+    has('Its tentacles is older than this app');
+    lacks('npm ci');
+    await click('Update');
+    expect(p.sent('openWindow')).toEqual([{ view: 'mac', mac: 'office', tab: 'overview' }]);
+    await click(/^studio/);
+    has('key changed');
+    has('This may not be the same Mac');
+  });
+
+  it('updates the app', async () => {
+    const s = base();
+    const p = popover({ ...s, app: { ...s.app, update: { state: 'new', latest: '0.5.1' } } });
+    has('Version 0.5.1 is out.');
+    await click('Update');
+    expect(p.sent('installUpdate')).toEqual([{}]);
+    await p.update({ ...s, app: { ...s.app, update: { state: 'downloading', latest: '0.5.1' } } });
+    has('Downloading version 0.5.1. The app restarts by itself.');
+    await p.update({ ...s, app: { ...s.app, version: '0.5.1', update: { state: 'updated' } } });
+    has('Updated to version 0.5.1.');
+    await click('Close');
+    lacks('Updated to');
+  });
+
+  it('says why an action failed', async () => {
+    popover(base(), { pause: fail('connection') });
+    await click('Pause for 1 hour');
+    has('The connection to office dropped. Try again.');
+  });
+
+  it('words every way a job ends', async () => {
+    const p = popover(base());
+    for (const [j, words] of [
+      [job('a1', 'x', 'my-project', 'succeeded', 14), 'my-project, succeeded in 14 min'],
+      [job('a1', 'x', 'my-project', 'failed', 14), 'my-project, failed with exit code 1'],
+      [job('a1', 'x', 'my-project', 'interrupted', 12, { cause: 'lid' }), 'Stopped after 12 min, when the lid opened'],
+      [job('a1', 'x', 'my-project', 'interrupted', 12), 'Stopped'],
+    ] as const) {
+      await p.update(base({ macs: [one(j)] }));
+      has(words);
+    }
+  });
+
+  it('offers to add the first Mac', async () => {
+    const p = popover(base({ macs: [] }));
+    has('No Macs yet');
+    await click('Add a Mac');
+    expect(p.sent('openWindow')).toEqual([{ view: 'setup' }]);
+    expect(p.sent('popoverHeight')).toEqual([{ height: 420 }]);
+  });
+
+  it('closes on Escape, and shows a checking Mac as busy', async () => {
+    const p = popover(base({ macs: [office({ mode: 'checking' })] }));
+    disabled('Checking');
+    await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(p.sent('closePopover')).toEqual([{}]);
+  });
+
+  it('reports a height between 420 and 640', () => {
+    const p = popover(base());
+    const [{ height }] = p.sent('popoverHeight') as [{ height: number }];
+    expect(height).toBeGreaterThanOrEqual(420);
+    expect(height).toBeLessThanOrEqual(640);
+  });
+});

@@ -1,0 +1,229 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Actions, Job, Mac, State } from '../api';
+import { useCall } from '../shared/context';
+import { errorText } from '../shared/errors';
+import { duration, percent, secondsBetween, size } from '../shared/format';
+import { dotted, look, tone, type Look } from '../shared/modes';
+import { Octo } from '../shared/Octo';
+
+export interface PopoverInitial {
+  /** The Mac whose card is open; '' for none. */
+  open?: string;
+  confirm?: 'cancel' | 'resume';
+}
+
+/** 420 to 640, following the content. */
+const clamp = (h: number) => Math.min(640, Math.max(420, Math.ceil(h)));
+
+export function Popover({ state, initial = {} }: { state: State; initial?: PopoverInitial }) {
+  const call = useCall();
+  const first = state.macs.find((m) => m.default) ?? state.macs[0];
+  const [open, setOpen] = useState(initial.open ?? first?.alias ?? '');
+  const [confirm, setConfirm] = useState(initial.confirm ?? '');
+  const [error, setError] = useState('');
+  const [dismissed, setDismissed] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const height = useRef(0);
+
+  const run = <K extends keyof Actions>(action: K, input: Actions[K]['in'], mac?: Mac) => {
+    setError('');
+    call(action, input).catch((e) => setError(errorText(e, { mac: mac?.alias, user: mac?.user })));
+  };
+
+  useLayoutEffect(() => {
+    const natural = inner.current && list.current ? root.current!.offsetHeight - list.current.clientHeight + inner.current.offsetHeight : 0;
+    const next = clamp(natural);
+    if (next !== height.current) {
+      height.current = next;
+      run('popoverHeight', { height: next });
+    }
+  });
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && void call('closePopover', {}).catch(() => {});
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [call]);
+
+  if (!state.macs.length) {
+    return (
+      <div className="pop-empty" ref={root}>
+        <Octo size={128} />
+        <h1>No Macs yet</h1>
+        <p>Borrow a Mac and send it your heavy jobs. It works only while its lid is closed and its charger is connected.</p>
+        <button type="button" className="btn pri" onClick={() => run('openWindow', { view: 'setup' })}>Add a Mac</button>
+      </div>
+    );
+  }
+
+  const all = (kind: string) => state.macs.every((m) => m.mode === kind);
+  const working = state.macs.filter((m) => m.mode === 'working').length;
+  const summary = all('checking') ? 'Looking for your Macs' : all('noanswer') ? 'No Mac answers' : `${working} of ${state.macs.length} Macs working`;
+  const { update } = state.app;
+  const notice: { text: string; action?: string; go?: () => void } | undefined =
+    error ? { text: error, action: 'Close', go: () => setError('') }
+    : state.offline ? { text: 'Your Mac is off the network.' }
+    : update.state === 'new' ? { text: `Version ${update.latest} is out.`, action: 'Update', go: () => run('installUpdate', {}) }
+    : update.state === 'downloading' ? { text: `Downloading version ${update.latest}. The app restarts by itself.` }
+    : update.state === 'updated' && !dismissed ? { text: `Updated to version ${state.app.version}.`, action: 'Close', go: () => setDismissed(true) }
+    : undefined;
+
+  return (
+    <div className="popover" ref={root}>
+      <header className="pop-head">
+        <Octo size={44} />
+        <div className="grow">
+          <h1>tentacles</h1>
+          <div className="pop-summary">{summary}</div>
+        </div>
+        <button type="button" className="btn pop-gear" aria-label="Settings" onClick={() => run('openWindow', { view: 'mac', tab: 'settings' })}>
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+            <circle cx="16" cy="7" r="3" />
+            <circle cx="8" cy="17" r="3" />
+          </svg>
+        </button>
+      </header>
+      {notice && (
+        <div className="pop-notice" role="status">
+          <span className="grow">{notice.text}</span>
+          {notice.action && <button type="button" className="btn" onClick={notice.go}>{notice.action}</button>}
+        </div>
+      )}
+      <div className="pop-list" ref={list}>
+        <div ref={inner}>
+          {state.macs.map((mac, i) => {
+            const l = look(mac, state);
+            const isOpen = open === mac.alias;
+            return (
+              <div className={`pop-row ${tone(l.kind)}`} key={mac.alias}>
+                <div className="pop-rail">
+                  <svg aria-hidden="true" width="44" height="60" viewBox="0 0 44 60">
+                    <path d="M22 0C22 24 24 32 38 32" strokeDasharray={dotted(l.kind) ? '1 11' : 'none'} />
+                  </svg>
+                  <div className={i === state.macs.length - 1 ? 'pop-stem last' : 'pop-stem'} />
+                </div>
+                <div className={isOpen ? 'pop-card open' : 'pop-card'}>
+                  <button type="button" className="pop-pick" aria-expanded={isOpen} onClick={() => { setOpen(isOpen ? '' : mac.alias); setConfirm(''); }}>
+                    <span className="pop-name">
+                      <span>{mac.alias}</span>
+                      <span>{l.why}</span>
+                    </span>
+                    <span className="pill">{l.label}</span>
+                  </button>
+                  {isOpen && <Details mac={mac} look={l} now={state.now} confirm={confirm} setConfirm={setConfirm} run={run} />}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <footer className="pop-foot">
+        <button type="button" className="btn pri" onClick={() => run('openWindow', { view: 'setup' })}>Add a Mac</button>
+        <button type="button" className="btn" onClick={() => run('openWindow', { view: 'mac' })}>Open tentacles</button>
+      </footer>
+    </div>
+  );
+}
+
+function jobLine(job: Job, now: string): { text: string; color: string } {
+  const time = duration(secondsBetween(job.started, job.ended ?? now));
+  switch (job.state) {
+    case 'running': return { text: `${job.project}, running for ${time}`, color: 'c-mute' };
+    case 'cancelling': return { text: 'Cancelling', color: 'c-mute' };
+    case 'cancelled': return { text: `${job.project}, cancelled after ${time}`, color: 'c-mute' };
+    case 'succeeded': return { text: `${job.project}, succeeded in ${time}`, color: 'c-ink' };
+    case 'failed': return { text: `${job.project}, failed with exit code ${job.exitCode}`, color: 'c-amber' };
+    case 'interrupted': return {
+      text: job.cause === 'lid' ? `Stopped after ${time}, when the lid opened` : job.cause === 'charger' ? 'Stopped, charger out' : 'Stopped',
+      color: 'c-amber',
+    };
+  }
+}
+
+interface DetailsProps {
+  mac: Mac;
+  look: Look;
+  now: string;
+  confirm: string;
+  setConfirm: (c: '' | 'cancel' | 'resume') => void;
+  run: <K extends keyof Actions>(action: K, input: Actions[K]['in'], mac?: Mac) => void;
+}
+
+function Details({ mac, look: l, now, confirm, setConfirm, run }: DetailsProps) {
+  const job = l.live ? mac.jobs[0] : undefined;
+  const busy = job?.state === 'running' || job?.state === 'cancelling';
+  const stats = l.live ? mac.stats : undefined;
+  const show = (view: Actions['openWindow']['in']) => run('openWindow', view);
+
+  let box: ReactNode;
+  const asked =
+    confirm === 'cancel' && job?.state === 'running'
+      ? { text: 'Cancel this job? Its output is kept.', keep: 'Keep running', label: 'Cancel job', yes: () => run('cancelJob', { mac: mac.alias, job: job.name }, mac) }
+      : confirm === 'resume'
+        ? { text: `Its lid is open. Ending maintenance closes the session of the user ${mac.user} there, with any unsaved work.`, keep: 'Not now', label: 'End it', yes: () => run('resume', { mac: mac.alias }, mac) }
+        : undefined;
+  if (asked) {
+    box = (
+      <div className="pop-confirm">
+        <span>{asked.text}</span>
+        <div>
+          <button type="button" className="btn" onClick={() => setConfirm('')}>{asked.keep}</button>
+          <button type="button" className="btn pri" onClick={() => { setConfirm(''); asked.yes(); }}>{asked.label}</button>
+        </div>
+      </div>
+    );
+  }
+
+  const act: { label: string; go?: () => void } | undefined =
+    l.kind === 'maintenance' ? { label: 'End maintenance', go: () => (mac.lidClosed ? run('resume', { mac: mac.alias }, mac) : setConfirm('resume')) }
+    : l.live ? { label: 'Pause for 1 hour', go: () => run('pause', { mac: mac.alias }, mac) }
+    : l.kind === 'noanswer' ? { label: 'Try again', go: () => run('refresh', { mac: mac.alias }, mac) }
+    : l.kind === 'checking' ? { label: 'Checking' }
+    : l.kind === 'noguard' ? { label: 'Repair', go: () => show({ view: 'mac', mac: mac.alias, tab: 'overview', dialog: 'repair' }) }
+    : l.kind === 'outdated' ? { label: 'Update', go: () => show({ view: 'mac', mac: mac.alias, tab: 'overview' }) }
+    : undefined;
+  const note = confirm && asked ? '' : l.kind === 'working' ? (busy ? 'Opening the lid stops everything at once.' : 'Ready for a job.') : l.text;
+
+  return (
+    <div className="pop-body">
+      {stats && (
+        <div className="pop-stats">
+          {[
+            ['CPU', `${Math.round(stats.cpuPercent)}%`, Math.round(stats.cpuPercent)],
+            ['Memory', size(stats.memoryUsed), percent(stats.memoryUsed, stats.memoryTotal)],
+            ['Disk', size(stats.diskUsed), percent(stats.diskUsed, stats.diskLimit || stats.diskTotal)],
+          ].map(([label, value, pct]) => (
+            <div key={label}>
+              <span>{label}</span>
+              <span>{value}</span>
+              <span className="bar">
+                <span style={{ width: `${pct}%` }} />
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {job && (
+        <div className="pop-job">
+          <div className="grow">
+            <div className="pop-cmd mono">{job.command}</div>
+            <div className={`pop-result ${jobLine(job, now).color}`}>{jobLine(job, now).text}</div>
+          </div>
+          {job.state === 'running' && <button type="button" className="pop-link cancel" onClick={() => setConfirm('cancel')}>Cancel</button>}
+          <button type="button" className="pop-link" onClick={() => show({ view: 'mac', mac: mac.alias, tab: 'jobs', job: job.name })}>Output</button>
+        </div>
+      )}
+      {box}
+      {note && <div className="pop-note">{note}</div>}
+      {!asked && (
+        <div className="pop-buttons">
+          {act && <button type="button" className="btn act" disabled={!act.go} onClick={act.go}>{act.label}</button>}
+          <button type="button" className="btn" onClick={() => show({ view: 'mac', mac: mac.alias, tab: 'overview' })}>Details</button>
+        </div>
+      )}
+    </div>
+  );
+}
