@@ -4,6 +4,16 @@
 
 Connects your Mac to borrowed ones over SSH, so that you and Claude can run heavy jobs there. You send the jobs, and each Mac works only while its lid is closed and its charger is connected. If someone opens the lid or unplugs it, a daemon kills every process of the job user and gives sleep back to macOS.
 
+## The menu bar app
+
+Tentacles.app does from the menu bar what the command does in Terminal: it shows your borrowed Macs and their jobs, adds a Mac, installs extensions and connects Claude. It needs macOS 14 or later on Apple Silicon.
+
+1. Download `Tentacles-vX.Y.Z-darwin-arm64.zip` from the [latest release](https://github.com/GabiHert/tentacles/releases/latest), open it and drag Tentacles into Applications.
+2. Open it. The app is not notarized, so macOS blocks it the first time: in System Settings > Privacy & Security, choose **Open Anyway**.
+3. Click the octopus in the menu bar and add a Mac. Prepare the borrowed Mac first, as in step 1 below.
+
+The app updates itself from the releases on GitHub. The rest of this page is about the command, which is also inside the app at `Tentacles.app/Contents/MacOS/tentacles`.
+
 ## Getting started
 
 You need two Macs with Apple Silicon on the same network: **yours**, which sends the jobs, and the **borrowed** one, which runs them.
@@ -152,10 +162,11 @@ The MCP server lists Macs, runs, follows and cancels jobs, brings results back a
 
 ## Development
 
-You need Go and Apple's command line tools.
+You need Go, Node and Apple's command line tools. `make test` runs the Go and frontend checks, and `make build` leaves the signed app in `build/bin`.
 
 ```bash
-go test -race ./...
+make test
+make build
 go build -o tentacles .
 ./tentacles daemon --user "$USER" --dry-run --socket /tmp/tentacles.sock --state /tmp/tentacles-state.json
 ```
@@ -164,7 +175,7 @@ go build -o tentacles .
 
 With `TENTACLES_HOME` set, the configuration, the SSH key and the known hosts live in that folder instead of yours, which is how tests stay away from them.
 
-To publish a version, with `main` already pushed: `scripts/release.sh v0.5.0`.
+To publish a version, write its notes under `[Unreleased]` in `CHANGELOG.md`, commit on `main` and run `make release V=v0.5.0`. It tests, builds, tags, pushes and publishes the app, the command and their checksums.
 
 | Folder | What it holds |
 | --- | --- |
