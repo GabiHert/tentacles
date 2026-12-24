@@ -7,4 +7,5 @@ Leia o README.md antes de mudar algo. Textos para o usuário em português; cód
 - Mudança de regra começa em `internal/policy`, com teste.
 - Rode `go vet ./... && go test -race ./...` antes de terminar.
 - Teste o daemon com `--dry-run`. Sem isso, ele mata a sessão do usuário dos jobs, inclusive o Claude Code.
+- O MCP não oferece `on`, `off`, `deploy`, `add` nem `clean`: só uma pessoa roda esses.
 - Comando novo ou mudado: atualize também `skill/SKILL.md` e o texto de uso em `main.go`.

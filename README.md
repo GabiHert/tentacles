@@ -62,6 +62,20 @@ A cópia deixa de fora `.git`, `.env*`, `node_modules` e o que está no `.gitign
 
 `tentacles claude "pergunta"` roda o Claude Code no Mac emprestado e devolve JSON. Ele precisa, lá, do Claude Code instalado pelo Homebrew e de um token criado com `claude setup-token` e guardado em `~/.config/tentacles/claude-token`, com permissão 600.
 
+## Usar pelo Claude
+
+O skill, instalado pelo `add`, basta para o Claude Code. Para o Claude Desktop e outros apps, há um servidor MCP no mesmo binário. No Claude Desktop, abra Settings > Developer > Edit Config, acrescente isto, com o caminho completo, e reinicie o app:
+
+```json
+{
+  "mcpServers": {
+    "tentacles": { "command": "/Users/voce/.local/bin/tentacles", "args": ["mcp"] }
+  }
+}
+```
+
+O MCP lista os Macs, roda, acompanha e cancela jobs, traz resultados e faz perguntas ao Claude Code de lá. De propósito, ele não tem `on`, `off`, `deploy`, `add` nem `clean`: esses ficam com você.
+
 ## Desenvolver
 
 Precisa de Go e das ferramentas de linha de comando da Apple.
@@ -81,5 +95,6 @@ go build -o tentacles .
 | `internal/ctl` | o socket entre o comando e o daemon |
 | `internal/macs` | a lista de Macs e apelidos |
 | `internal/remote` | jobs, cópia e Claude Code por SSH |
+| `internal/mcpserver` | as ferramentas MCP |
 | `internal/install` | o LaunchDaemon |
 | `skill` | o skill, embutido no binário |

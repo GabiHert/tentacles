@@ -38,7 +38,7 @@ func TestStartScriptQuotesUserInput(t *testing.T) {
 
 func TestPullRejectsOutsidePaths(t *testing.T) {
 	for _, p := range []string{"", ".", "../x", "/etc/passwd", "a/../..", "a;id"} {
-		if Host("u@h").Pull(p) == nil {
+		if (Client{Host: "u@h", Dir: t.TempDir()}).Pull(t.Context(), p) == nil {
 			t.Errorf("%q accepted", p)
 		}
 	}
@@ -84,5 +84,22 @@ func TestUpload(t *testing.T) {
 	want := ".gitignore dist/checkpoint keep.log node_modules/remote ok sub/.gitignore sub/b"
 	if s := strings.Join(got, " "); s != want {
 		t.Fatalf("got  %s\nwant %s", s, want)
+	}
+}
+
+func TestProjectDirRefusesHomeAndAbove(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	project := filepath.Join(home, "p")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"", ".", "/", home, home + "/", filepath.Dir(home), project + "/nada"} {
+		if _, err := (Client{Dir: d}).projectDir(); err == nil {
+			t.Errorf("%q accepted", d)
+		}
+	}
+	if got, err := (Client{Dir: project + "/"}).projectDir(); err != nil || got != project {
+		t.Fatal(got, err)
 	}
 }

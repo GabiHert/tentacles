@@ -1,0 +1,94 @@
+package mcpserver
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"tentacles/internal/macs"
+)
+
+// connect starts the server with one Mac and an ssh that prints its script.
+func connect(t *testing.T, ssh string) *mcp.ClientSession {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\nfor last; do :; done\n"+ssh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	l := &macs.List{}
+	path := filepath.Join(t.TempDir(), "macs.json")
+	l, err := macs.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Add("sala", "u@h"); err != nil {
+		t.Fatal(err)
+	}
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := New(func() (*macs.List, error) { return l, nil }).Connect(t.Context(), a, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func use(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) (string, bool) {
+	t.Helper()
+	r, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		return err.Error(), true
+	}
+	return r.Content[0].(*mcp.TextContent).Text, r.IsError
+}
+
+func TestToolsLeaveOutProtection(t *testing.T) {
+	cs := connect(t, "")
+	r, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range r.Tools {
+		names = append(names, tool.Name)
+	}
+	slices.Sort(names)
+	want := "ask_claude cancel_job job_logs list_jobs list_macs pull_result run_job"
+	if got := strings.Join(names, " "); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestCalls(t *testing.T) {
+	cs := connect(t, `printf '%s' "$last"`)
+	if s, bad := use(t, cs, "job_logs", map[string]any{"job": "a-1"}); bad || !strings.HasSuffix(s, "logs --tail 200 a-1") {
+		t.Fatal(s)
+	}
+	if s, bad := use(t, cs, "ask_claude", map[string]any{"prompt": "--dangerously-skip-permissions"}); bad || !strings.HasSuffix(s, "'--' '--dangerously-skip-permissions'") {
+		t.Fatal(s)
+	}
+	for name, args := range map[string]map[string]any{
+		"cancel_job":  {"job": "a;id"},
+		"list_jobs":   {"mac": "nada"},
+		"pull_result": {"project_dir": t.TempDir(), "path": "../x"},
+		"run_job":     {"project_dir": "/", "image": "a", "command": []string{"b"}},
+	} {
+		if s, bad := use(t, cs, name, args); !bad {
+			t.Errorf("%s accepted %v: %s", name, args, s)
+		}
+	}
+}
+
+func TestFailureKeepsOutput(t *testing.T) {
+	cs := connect(t, "echo motivo >&2; exit 3")
+	if s, bad := use(t, cs, "list_jobs", nil); !bad || !strings.Contains(s, "motivo") || !strings.Contains(s, "código 3") {
+		t.Fatal(s, bad)
+	}
+}

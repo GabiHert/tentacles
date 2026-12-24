@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"tentacles/internal/daemon"
 	"tentacles/internal/install"
 	"tentacles/internal/macs"
+	"tentacles/internal/mcpserver"
 	"tentacles/internal/remote"
 )
 
@@ -46,6 +46,7 @@ Jobs:
   pull <caminho>                  traz um resultado do projeto de volta
   clean                           apaga jobs terminados e imagens sem uso
   claude <argumentos>             roda o Claude Code lá e devolve JSON
+  mcp                             servidor MCP, para o Claude Desktop e outros apps
 
 Vigilância:
   on                              religa a vigilância
@@ -87,11 +88,11 @@ func run(args []string) error {
 		}
 		return control(alias, cmd)
 	case "run", "jobs", "logs", "cancel", "pull", "clean", "claude", "deploy":
-		h, err := findMac(alias)
+		r, err := findMac(alias)
 		if err != nil {
 			return err
 		}
-		return runRemote(h, cmd, rest)
+		return runRemote(context.Background(), r, cmd, rest)
 	}
 	if alias != "" {
 		return fmt.Errorf("-m não vale para %s", cmd)
@@ -99,6 +100,10 @@ func run(args []string) error {
 	switch cmd {
 	case "add", "macs", "use", "remove":
 		return manage(cmd, rest)
+	case "mcp":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		return mcpserver.Run(ctx, loadMacs)
 	case "daemon":
 		return runDaemon(rest)
 	case "install":
@@ -140,23 +145,32 @@ func control(alias, cmd string) error {
 			return errors.New("o daemon não está rodando neste Mac")
 		}
 	}
-	h, err := findMac(alias)
+	r, err := findMac(alias)
 	if err != nil {
 		return err
 	}
-	return h.Control(cmd)
+	return r.Control(context.Background(), cmd)
 }
 
-func findMac(alias string) (remote.Host, error) {
+func findMac(alias string) (remote.Client, error) {
+	l, err := loadMacs()
+	if err != nil {
+		return remote.Client{}, err
+	}
+	h, err := l.Get(alias)
+	if err != nil {
+		return remote.Client{}, err
+	}
+	dir, err := os.Getwd()
+	return remote.Client{Host: h, Dir: dir, Out: os.Stdout, Err: os.Stderr}, err
+}
+
+func loadMacs() (*macs.List, error) {
 	path, err := macs.DefaultPath()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	l, err := macs.Load(path)
-	if err != nil {
-		return "", err
-	}
-	return l.Get(alias)
+	return macs.Load(path)
 }
 
 // manage changes or shows the list of borrowed Macs.
@@ -197,30 +211,22 @@ func manage(cmd string, args []string) error {
 		return err
 	}
 	fmt.Println("skill instalado:", p)
-	fmt.Printf("%s: %s\n", args[0], l.Macs[args[0]].Mode())
+	fmt.Printf("%s: %s\n", args[0], remote.Client{Host: l.Macs[args[0]]}.Mode(context.Background()))
 	return nil
 }
 
 func listMacs(l *macs.List) error {
-	aliases := l.Aliases()
-	if len(aliases) == 0 {
-		_, err := l.Get("")
+	if _, err := l.Get(""); len(l.Macs) == 0 {
 		return err
 	}
-	modes := make([]string, len(aliases))
-	var wg sync.WaitGroup
-	for i, a := range aliases {
-		wg.Go(func() { modes[i] = l.Macs[a].Mode() })
-	}
-	wg.Wait()
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "MAC\tMODO\tENDEREÇO")
-	for i, a := range aliases {
-		name := a
-		if a == l.Default {
+	for _, m := range l.Status(context.Background()) {
+		name := m.Alias
+		if m.Default {
 			name += " (padrão)"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", name, modes[i], l.Macs[a])
+		fmt.Fprintf(w, "%s\t%s\t%s\n", name, m.Mode, l.Macs[m.Alias])
 	}
 	return w.Flush()
 }
@@ -237,7 +243,7 @@ func installSkill() (string, error) {
 	return p, os.WriteFile(p, skill, 0o644)
 }
 
-func runRemote(h remote.Host, cmd string, args []string) error {
+func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) error {
 	switch cmd {
 	case "run":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -248,7 +254,7 @@ func runRemote(h remote.Host, cmd string, args []string) error {
 		if *image == "" || strings.HasPrefix(*image, "-") || fs.NArg() == 0 {
 			return errors.New("uso: tentacles run --image node:22 -- npm test")
 		}
-		return h.Run(*image, fs.Args())
+		return r.Run(ctx, *image, fs.Args())
 	case "logs":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		follow := fs.Bool("f", false, "acompanha até o fim")
@@ -258,31 +264,31 @@ func runRemote(h remote.Host, cmd string, args []string) error {
 		if fs.NArg() > 1 {
 			return errors.New("uso: tentacles logs [-f] [job]")
 		}
-		return h.Logs(fs.Arg(0), *follow)
+		return r.Logs(ctx, fs.Arg(0), 0, *follow)
 	case "cancel", "pull":
 		if len(args) != 1 {
 			return fmt.Errorf("tentacles %s precisa de um argumento", cmd)
 		}
 		if cmd == "cancel" {
-			return h.Cancel(args[0])
+			return r.Cancel(ctx, args[0])
 		}
-		return h.Pull(args[0])
+		return r.Pull(ctx, args[0])
 	case "claude":
 		if len(args) == 0 {
 			return errors.New(`uso: tentacles claude "o que fazer"`)
 		}
-		return h.Claude(args)
+		return r.Claude(ctx, args)
 	}
 	if len(args) != 0 {
 		return errors.New("argumento a mais")
 	}
 	switch cmd {
 	case "jobs":
-		return h.Jobs()
+		return r.Jobs(ctx)
 	case "clean":
-		return h.Clean()
+		return r.Clean(ctx)
 	}
-	if err := h.Deploy(); err != nil {
+	if err := r.Deploy(ctx); err != nil {
 		return err
 	}
 	fmt.Println("com a tampa fechada, volte a trabalhar com: tentacles on")

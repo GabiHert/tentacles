@@ -2,6 +2,7 @@
 package macs
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"tentacles/internal/remote"
 )
@@ -129,3 +131,22 @@ func (l *List) Get(alias string) (remote.Host, error) {
 }
 
 func (l *List) Aliases() []string { return slices.Sorted(maps.Keys(l.Macs)) }
+
+type Status struct {
+	Alias   string `json:"alias"`
+	Default bool   `json:"default"`
+	Mode    string `json:"mode"`
+}
+
+// Status asks every Mac for its mode at the same time.
+func (l *List) Status(ctx context.Context) []Status {
+	out := make([]Status, len(l.Macs))
+	var wg sync.WaitGroup
+	for i, a := range l.Aliases() {
+		wg.Go(func() {
+			out[i] = Status{a, a == l.Default, remote.Client{Host: l.Macs[a]}.Mode(ctx)}
+		})
+	}
+	wg.Wait()
+	return out
+}

@@ -1,0 +1,165 @@
+// Package mcpserver offers the job commands as MCP tools over stdio.
+//
+// Commands that change who is protected (on, off) or what is installed
+// (deploy, add, clean) are left out on purpose: only a person runs those.
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"tentacles/internal/macs"
+	"tentacles/internal/remote"
+)
+
+const (
+	defaultTail = 200
+	maxOutput   = 50_000 // bytes, to spare the model's context
+)
+
+const instructions = `Runs heavy jobs on Macs lent by other people. A Mac takes jobs only in mode "trabalhando" (lid closed, on charger). "parado" means someone is using it, and running jobs were killed on purpose: tell the user instead of retrying. "manutenção" takes jobs, but the owner's protection is paused. "sem resposta" means asleep, off the network or waiting for a password after a restart. Never send secrets, and ask before sending code that looks like it belongs to the user's employer.`
+
+type Mac struct {
+	Mac string `json:"mac,omitempty" jsonschema:"alias of the Mac; empty for the default one"`
+}
+
+type runInput struct {
+	Mac
+	ProjectDir string   `json:"project_dir" jsonschema:"absolute path of the local project folder to copy"`
+	Image      string   `json:"image" jsonschema:"container image, such as node:22"`
+	Command    []string `json:"command" jsonschema:"command and arguments, run in /app without a shell; for shell syntax use [\"sh\",\"-c\",\"...\"]"`
+}
+
+type logsInput struct {
+	Mac
+	Job  string `json:"job,omitempty" jsonschema:"job name; empty for the latest job"`
+	Tail int    `json:"tail,omitempty" jsonschema:"how many of the last lines to return; 200 if empty"`
+}
+
+type cancelInput struct {
+	Mac
+	Job string `json:"job" jsonschema:"job name"`
+}
+
+type pullInput struct {
+	Mac
+	ProjectDir string `json:"project_dir" jsonschema:"absolute path of the same local project folder used in run_job"`
+	Path       string `json:"path" jsonschema:"file or folder inside the project, such as dist"`
+}
+
+type claudeInput struct {
+	Mac
+	Prompt string `json:"prompt" jsonschema:"what to check on that Mac"`
+}
+
+type listOutput struct {
+	Macs []macs.Status `json:"macs"`
+}
+
+// Loader reads the list on every call, so new Macs show up without a restart.
+type Loader func() (*macs.List, error)
+
+func New(load Loader) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "tentacles", Version: "0.1.0"},
+		&mcp.ServerOptions{Instructions: instructions})
+	yes, no := true, false
+	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}
+
+	mcp.AddTool(s, &mcp.Tool{Name: "list_macs", Annotations: readOnly,
+		Description: "List the borrowed Macs, which one is the default and the mode of each."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listOutput, error) {
+			l, err := load()
+			if err != nil {
+				return nil, listOutput{}, err
+			}
+			return nil, listOutput{l.Status(ctx)}, nil
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "run_job", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &yes},
+		Description: "Copy a local project folder to a Mac and start a command there in a container. Returns the job name at once; follow it with list_jobs and job_logs. Git data, .env files, node_modules and ignored files are not copied. One job at a time per Mac."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, any, error) {
+			if in.Image == "" || strings.HasPrefix(in.Image, "-") || len(in.Command) == 0 {
+				return nil, nil, errors.New("image and command are required")
+			}
+			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error { return r.Run(ctx, in.Image, in.Command) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "list_jobs", Annotations: readOnly,
+		Description: "List running and finished jobs. Exited (0) is success; another code is a failure or a kill."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in Mac) (*mcp.CallToolResult, any, error) {
+			return call(load, in, "", func(r remote.Client) error { return r.Jobs(ctx) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "job_logs", Annotations: readOnly,
+		Description: "Return the last lines a job printed."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in logsInput) (*mcp.CallToolResult, any, error) {
+			if in.Tail <= 0 {
+				in.Tail = defaultTail
+			}
+			return call(load, in.Mac, "", func(r remote.Client) error { return r.Logs(ctx, in.Job, in.Tail, false) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "cancel_job", Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no},
+		Description: "Kill a running job. Its output is kept. Only when the user asks."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in cancelInput) (*mcp.CallToolResult, any, error) {
+			return call(load, in.Mac, "", func(r remote.Client) error { return r.Cancel(ctx, in.Job) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "pull_result", Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no},
+		Description: "Bring a file or folder a job produced back into the local project folder, overwriting files of the same name."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in pullInput) (*mcp.CallToolResult, any, error) {
+			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error { return r.Pull(ctx, in.Path) })
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "ask_claude", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &yes},
+		Description: "Ask the Claude Code on that Mac to check something, such as what is using disk space. It cannot do anything that needs approval. Returns JSON with the answer in result."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in claudeInput) (*mcp.CallToolResult, any, error) {
+			if strings.TrimSpace(in.Prompt) == "" {
+				return nil, nil, errors.New("prompt is required")
+			}
+			// "--" keeps a prompt from being read as an option.
+			return call(load, in.Mac, "", func(r remote.Client) error { return r.Claude(ctx, []string{"--", in.Prompt}) })
+		})
+	return s
+}
+
+// Run serves until the client disconnects.
+func Run(ctx context.Context, load Loader) error {
+	return New(load).Run(ctx, &mcp.StdioTransport{})
+}
+
+// call runs f on the chosen Mac and returns what it printed.
+func call(load Loader, mac Mac, dir string, f func(remote.Client) error) (*mcp.CallToolResult, any, error) {
+	l, err := load()
+	if err != nil {
+		return nil, nil, err
+	}
+	h, err := l.Get(mac.Mac)
+	if err != nil {
+		return nil, nil, err
+	}
+	var out bytes.Buffer
+	err = f(remote.Client{Host: h, Dir: dir, Out: &out, Err: &out})
+	text := strings.TrimSpace(clip(out.String()))
+	if err != nil {
+		return nil, nil, errors.New(strings.TrimSpace(err.Error() + "\n" + text))
+	}
+	if text == "" {
+		text = "ok"
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+}
+
+// clip keeps the end, where errors usually are.
+func clip(s string) string {
+	if len(s) <= maxOutput {
+		return s
+	}
+	cut := len(s) - maxOutput
+	return fmt.Sprintf("[%d bytes omitted]\n", cut) + strings.ToValidUTF8(s[cut:], "")
+}
