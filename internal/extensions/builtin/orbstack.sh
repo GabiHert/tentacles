@@ -8,8 +8,17 @@ signed() {
 }
 
 check() {
-	[ -d "$app" ] && "$app/Contents/MacOS/bin/orb" start >/dev/null 2>&1 &&
-		"$app/Contents/MacOS/xbin/docker" run --rm hello-world >/dev/null
+	[ -d "$app" ] || return 1
+	"$app/Contents/MacOS/bin/orb" start >/dev/null 2>&1 || { echo 'OrbStack did not start' >&2; return 1; }
+	"$app/Contents/MacOS/xbin/docker" run --rm hello-world >/dev/null
+}
+
+# Only asks, and starts nothing. 0 is running, 2 starting and 1 stopped.
+running() {
+	[ -d "$app" ] || return 1
+	"$app/Contents/MacOS/bin/orb" status >/dev/null 2>&1
+	case $? in 0 | 2) return 0 ;; esac
+	return 1
 }
 
 install() {

@@ -23,7 +23,9 @@ type Report struct {
 	StatusError string   `json:"status_error,omitempty"`
 	Jobs        []Job    `json:"jobs"` // newest first
 	Extensions  []string `json:"extensions"`
-	Claude      Claude   `json:"claude"`
+	// Stopped are the installed extensions whose software is not running.
+	Stopped []string `json:"stopped"`
+	Claude  Claude   `json:"claude"`
 }
 
 type Job struct {
@@ -63,7 +65,7 @@ type Source struct {
 
 // Build gathers the report on the borrowed Mac.
 func Build(src Source) (Report, error) {
-	r := Report{Version: src.Version, Jobs: []Job{}, Extensions: []string{}}
+	r := Report{Version: src.Version, Jobs: []Job{}, Extensions: []string{}, Stopped: []string{}}
 	var stops []Stop
 	if s, err := src.Status(); err != nil {
 		r.StatusError = err.Error()
@@ -80,7 +82,8 @@ func Build(src Source) (Report, error) {
 		r.Jobs = append(r.Jobs, describe(j, stops, r.Status != nil))
 	}
 
-	files, err := os.ReadDir(filepath.Join(dir, "extensions"))
+	scripts := filepath.Join(dir, "extensions")
+	files, err := os.ReadDir(scripts)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return r, err
 	}
@@ -89,6 +92,8 @@ func Build(src Source) (Report, error) {
 			r.Extensions = append(r.Extensions, name)
 		}
 	}
+
+	r.Stopped = stopped(src.Home, scripts, r.Extensions)
 
 	dirs := src.ClaudeDirs
 	if len(dirs) == 0 {

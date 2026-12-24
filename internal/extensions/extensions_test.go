@@ -52,3 +52,49 @@ func TestOwnExtensions(t *testing.T) {
 		t.Fatal("accepted a file with no functions")
 	}
 }
+
+// running() of orbstack only asks: it never starts anything.
+func TestOrbStackRunningOnlyAsks(t *testing.T) {
+	all, err := List(filepath.Join(t.TempDir(), "missing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "orbstack.sh")
+	app := filepath.Join(dir, "OrbStack.app")
+	calls, code := filepath.Join(dir, "calls"), filepath.Join(dir, "code")
+	orb := filepath.Join(app, "Contents", "MacOS", "bin", "orb")
+	for _, e := range all {
+		if e.Name == "orbstack" {
+			err = os.WriteFile(script, []byte(e.Script), 0o600)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := func() bool {
+		return exec.Command("/bin/sh", "-c", `. "$1"; app=$2; running`, "sh", script, app).Run() == nil
+	}
+	if up() {
+		t.Error("an app that is not installed counts as running")
+	}
+	if err := os.MkdirAll(filepath.Dir(orb), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\necho \"$*\" >>'" + calls + "'\nexit \"$(cat '" + code + "')\"\n"
+	if err := os.WriteFile(orb, []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// orb status exits 0 when running, 1 when stopped and 2 while starting.
+	for status, want := range map[string]bool{"0": true, "1": false, "2": true} {
+		if err := os.WriteFile(code, []byte(status), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if up() != want {
+			t.Errorf("orb status %s: running = %t", status, !want)
+		}
+	}
+	if b, _ := os.ReadFile(calls); string(b) != "status\nstatus\nstatus\n" {
+		t.Errorf("orb was run with %q", b)
+	}
+}
