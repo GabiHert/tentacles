@@ -22,7 +22,7 @@ const (
 	maxOutput   = 50_000 // bytes, to spare the model's context
 )
 
-const instructions = `Runs heavy jobs on Macs lent by other people. A Mac takes jobs only in mode "trabalhando" (lid closed, on charger). "parado" means someone is using it, and running jobs were killed on purpose: tell the user instead of retrying. "manutenção" takes jobs, but the owner's protection is paused. "sem resposta" means asleep, off the network or waiting for a password after a restart. Never send secrets, and ask before sending code that looks like it belongs to the user's employer.`
+const instructions = `Runs heavy jobs on Macs lent by other people. A Mac takes jobs only in mode "working" (lid closed, on charger). "stopped" means someone is using it, and running jobs were killed on purpose: tell the user instead of retrying. "maintenance" takes jobs, but the owner's protection is paused. "no answer" means asleep, off the network or waiting for a password after a restart. Never send secrets, and ask before sending code that looks like it belongs to the user's employer.`
 
 type Mac struct {
 	Mac string `json:"mac,omitempty" jsonschema:"alias of the Mac; empty for the default one"`

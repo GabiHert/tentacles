@@ -64,5 +64,5 @@ func KillAll(uid int, self string) (int, error) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return len(seen), errors.New("ainda há processos vivos depois de 10 tentativas")
+	return len(seen), errors.New("some processes are still alive after 10 tries")
 }

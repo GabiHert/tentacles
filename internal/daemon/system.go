@@ -48,17 +48,17 @@ type DryRun struct {
 func (d *DryRun) say(format string, a ...any) {
 	if s := fmt.Sprintf(format, a...); s != d.last {
 		d.last = s
-		log.Print("[simulação] " + s)
+		log.Print("[dry run] " + s)
 	}
 }
 
 func (d *DryRun) SetSleepDisabled(on bool) error {
-	log.Printf("[simulação] disablesleep=%t", on)
+	log.Printf("[dry run] disablesleep=%t", on)
 	return nil
 }
 
 func (d *DryRun) SleepNow() error {
-	log.Print("[simulação] sleepnow")
+	log.Print("[dry run] sleepnow")
 	return nil
 }
 
@@ -71,6 +71,6 @@ func (d *DryRun) KillJobs() (int, error) {
 	for _, p := range procs.Victims(all, d.Self, time.Now()) {
 		names = append(names, fmt.Sprintf("\n  %d %s", p.PID, p.Path))
 	}
-	d.say("mataria %d de %d processos:%s", len(names), len(all), strings.Join(names, ""))
+	d.say("would kill %d of %d processes:%s", len(names), len(all), strings.Join(names, ""))
 	return 0, nil
 }

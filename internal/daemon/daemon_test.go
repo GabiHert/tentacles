@@ -21,14 +21,14 @@ func (f *fake) Read() (sensors.Reading, error) { return f.r, f.readErr }
 func (f *fake) SetSleepDisabled(on bool) error {
 	f.r.SleepDisabled = on
 	if on {
-		f.calls = append(f.calls, "acordado")
+		f.calls = append(f.calls, "awake")
 	} else {
-		f.calls = append(f.calls, "sono")
+		f.calls = append(f.calls, "sleep on")
 	}
 	return nil
 }
-func (f *fake) SleepNow() error        { f.calls = append(f.calls, "dormir"); return nil }
-func (f *fake) KillJobs() (int, error) { f.calls = append(f.calls, "matar"); return 1, nil }
+func (f *fake) SleepNow() error        { f.calls = append(f.calls, "sleep now"); return nil }
+func (f *fake) KillJobs() (int, error) { f.calls = append(f.calls, "kill"); return 1, nil }
 
 func (f *fake) expect(t *testing.T, want ...string) {
 	t.Helper()
@@ -49,25 +49,25 @@ func TestDailyRoutine(t *testing.T) {
 	d, f, _ := setup(t)
 	f.r = sensors.Reading{LidClosed: true}
 	d.Tick() // asleep in the bag, on battery
-	f.expect(t, "matar")
+	f.expect(t, "kill")
 	f.r.LidClosed, f.r.OnAC = false, true
 	d.Tick() // charger in, lid opened for a moment: sleep goes off first
-	f.expect(t, "acordado", "matar")
+	f.expect(t, "awake", "kill")
 	f.r.LidClosed = true
 	d.Tick() // lid closed: jobs may run
 	f.expect(t)
 	f.r.LidClosed = false
 	d.Tick() // she opens it
-	f.expect(t, "matar")
+	f.expect(t, "kill")
 }
 
 func TestUnplugWithLidClosed(t *testing.T) {
 	d, f, _ := setup(t)
 	f.r = sensors.Reading{LidClosed: true, SleepDisabled: true}
 	d.Tick()
-	f.expect(t, "matar", "sono", "dormir")
+	f.expect(t, "kill", "sleep on", "sleep now")
 	d.Tick() // must not force sleep again
-	f.expect(t, "matar")
+	f.expect(t, "kill")
 }
 
 func TestMaintenance(t *testing.T) {
@@ -88,21 +88,21 @@ func TestMaintenance(t *testing.T) {
 	f.expect(t)
 	*now = now.Add(time.Minute)
 	d2.Tick()
-	f.expect(t, "matar")
+	f.expect(t, "kill")
 
 	d2.Off()
 	f.expect(t)
 	if s, _ := d2.On(); s.Mode != policy.Stopped {
 		t.Fatal(s)
 	}
-	f.expect(t, "matar")
+	f.expect(t, "kill")
 }
 
 func TestMaintenanceOnBatteryRestoresSleep(t *testing.T) {
 	d, f, _ := setup(t)
 	f.r = sensors.Reading{SleepDisabled: true}
 	d.Off()
-	f.expect(t, "sono")
+	f.expect(t, "sleep on")
 }
 
 func TestSensorFailureIsSafe(t *testing.T) {
@@ -112,7 +112,7 @@ func TestSensorFailureIsSafe(t *testing.T) {
 	d.Tick()
 	f.expect(t)
 	d.Tick()
-	f.expect(t, "matar", "sono")
+	f.expect(t, "kill", "sleep on")
 	f.readErr, f.r = nil, sensors.Reading{LidClosed: true, OnAC: true, SleepDisabled: true}
 	d.Tick()
 	f.expect(t)

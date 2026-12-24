@@ -19,10 +19,10 @@ func TestList(t *testing.T) {
 			t.Errorf("accepted %q %q", alias, host)
 		}
 	}
-	if err := l.Add("sala", "u@sala.local"); err != nil {
+	if err := l.Add("office", "u@office.local"); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Add("quarto", "u@quarto.local"); err != nil {
+	if err := l.Add("bedroom", "u@bedroom.local"); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.Save(path); err != nil {
@@ -37,13 +37,13 @@ func TestList(t *testing.T) {
 			t.Fatalf("%q: got %q, %v", alias, h, err)
 		}
 	}
-	want("", "u@sala.local")
-	want("quarto", "u@quarto.local")
-	if _, err := l.Get("nada"); err == nil {
+	want("", "u@office.local")
+	want("bedroom", "u@bedroom.local")
+	if _, err := l.Get("missing"); err == nil {
 		t.Fatal("unknown alias accepted")
 	}
-	if err := l.Remove("sala"); err != nil {
+	if err := l.Remove("office"); err != nil {
 		t.Fatal(err)
 	}
-	want("", "u@quarto.local")
+	want("", "u@bedroom.local")
 }

@@ -54,17 +54,17 @@ func plist(username string) string {
 // maintenance, so installing with the lid open does not kill the session.
 func Install(username string) error {
 	if os.Geteuid() != 0 {
-		return errors.New("rode com sudo")
+		return errors.New("run it with sudo")
 	}
 	if !validUser.MatchString(username) {
-		return fmt.Errorf("usuário inválido: %q", username)
+		return fmt.Errorf("invalid user: %q", username)
 	}
 	u, err := user.Lookup(username)
 	if err != nil {
 		return err
 	}
 	if u.Uid == "0" {
-		return errors.New("o usuário dos jobs não pode ser o root")
+		return errors.New("the job user cannot be root")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -93,7 +93,7 @@ func Install(username string) error {
 // Uninstall stops the daemon first, then gives sleep back to macOS.
 func Uninstall() error {
 	if os.Geteuid() != 0 {
-		return errors.New("rode com sudo")
+		return errors.New("run it with sudo")
 	}
 	if err := bootout(); err != nil {
 		return err
@@ -122,7 +122,7 @@ func bootout() error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return errors.Join(errors.New("o daemon antigo não parou"), err)
+	return errors.Join(errors.New("the old daemon did not stop"), err)
 }
 
 func launchctl(args ...string) error {

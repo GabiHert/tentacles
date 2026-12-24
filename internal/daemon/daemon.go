@@ -114,7 +114,7 @@ func (d *Daemon) tick() {
 			return
 		}
 		if d.failures == maxFailures {
-			log.Printf("sensores falhando, assumindo tampa aberta e sem carregador: %v", err)
+			log.Printf("sensors failing, assuming lid open and no charger: %v", err)
 		}
 		r = sensors.Reading{SleepDisabled: true}
 	} else {
@@ -124,14 +124,14 @@ func (d *Daemon) tick() {
 
 	now := d.Now()
 	if !d.until.IsZero() && !now.Before(d.until) {
-		log.Print("o prazo da manutenção acabou")
+		log.Print("maintenance time is over")
 		d.setMaintenance(time.Time{})
 	}
 	dec := policy.Decide(policy.Input{
 		LidClosed: r.LidClosed, OnAC: r.OnAC, Now: now, MaintenanceUntil: d.until,
 	})
 	if dec.Mode != d.status.Mode {
-		log.Printf("modo: %s (tampa fechada=%t, tomada=%t)", dec.Mode, r.LidClosed, r.OnAC)
+		log.Printf("mode: %s (lid closed=%t, on charger=%t)", dec.Mode, r.LidClosed, r.OnAC)
 	}
 	d.status.Mode, d.status.LidClosed, d.status.OnAC = dec.Mode, r.LidClosed, r.OnAC
 	d.status.MaintenanceUntil = d.until
@@ -139,27 +139,27 @@ func (d *Daemon) tick() {
 	// Turning sleep off cannot wait: the lid may close in seconds.
 	if dec.KeepAwake && !r.SleepDisabled {
 		if err := d.Sys.SetSleepDisabled(true); err != nil {
-			log.Printf("não consegui desligar o sono: %v", err)
+			log.Printf("could not turn sleep off: %v", err)
 		}
 	}
 	if dec.Kill {
 		n, err := d.Sys.KillJobs()
 		if n > 0 {
-			log.Printf("processos mortos: %d", n)
+			log.Printf("processes killed: %d", n)
 		}
 		if err != nil {
-			log.Printf("erro ao matar os jobs: %v", err)
+			log.Printf("error killing jobs: %v", err)
 		}
 	}
 	if !dec.KeepAwake && r.SleepDisabled {
 		if err := d.Sys.SetSleepDisabled(false); err != nil {
-			log.Printf("não consegui religar o sono: %v", err)
+			log.Printf("could not turn sleep back on: %v", err)
 			return
 		}
 		// The lid closed earlier, so macOS will not sleep on its own now.
 		if r.LidClosed {
 			if err := d.Sys.SleepNow(); err != nil {
-				log.Printf("não consegui pôr o Mac para dormir: %v", err)
+				log.Printf("could not put the Mac to sleep: %v", err)
 			}
 		}
 	}
@@ -194,7 +194,7 @@ func (d *Daemon) setMaintenance(until time.Time) error {
 	d.until = until
 	err := SaveMaintenance(d.StatePath, until)
 	if err != nil {
-		log.Printf("não consegui salvar o estado: %v", err)
+		log.Printf("could not save the state: %v", err)
 	}
 	return err
 }

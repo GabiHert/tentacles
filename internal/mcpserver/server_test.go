@@ -25,7 +25,7 @@ func connect(t *testing.T, ssh string) *mcp.ClientSession {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Add("sala", "u@h"); err != nil {
+	if err := l.Add("office", "u@h"); err != nil {
 		t.Fatal(err)
 	}
 	a, b := mcp.NewInMemoryTransports()
@@ -76,7 +76,7 @@ func TestCalls(t *testing.T) {
 	}
 	for name, args := range map[string]map[string]any{
 		"cancel_job":  {"job": "a;id"},
-		"list_jobs":   {"mac": "nada"},
+		"list_jobs":   {"mac": "missing"},
 		"pull_result": {"project_dir": t.TempDir(), "path": "../x"},
 		"run_job":     {"project_dir": "/", "image": "a", "command": []string{"b"}},
 	} {
@@ -87,8 +87,8 @@ func TestCalls(t *testing.T) {
 }
 
 func TestFailureKeepsOutput(t *testing.T) {
-	cs := connect(t, "echo motivo >&2; exit 3")
-	if s, bad := use(t, cs, "list_jobs", nil); !bad || !strings.Contains(s, "motivo") || !strings.Contains(s, "código 3") {
+	cs := connect(t, "echo reason >&2; exit 3")
+	if s, bad := use(t, cs, "list_jobs", nil); !bad || !strings.Contains(s, "reason") || !strings.Contains(s, "exit code 3") {
 		t.Fatal(s, bad)
 	}
 }

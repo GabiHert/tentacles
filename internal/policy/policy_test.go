@@ -14,13 +14,13 @@ func TestDecide(t *testing.T) {
 		maintenance time.Time
 		want        Decision
 	}{
-		{"fechada na tomada", true, true, time.Time{}, Decision{Working, true, false}},
-		{"aberta na tomada", false, true, time.Time{}, Decision{Stopped, true, true}},
-		{"fechada na bateria", true, false, time.Time{}, Decision{Stopped, false, true}},
-		{"aberta na bateria", false, false, time.Time{}, Decision{Stopped, false, true}},
-		{"manutenção aberta na tomada", false, true, active, Decision{Maintenance, true, false}},
-		{"manutenção na bateria dorme normal", true, false, active, Decision{Maintenance, false, false}},
-		{"manutenção vencida mata", false, true, expired, Decision{Stopped, true, true}},
+		{"closed on charger", true, true, time.Time{}, Decision{Working, true, false}},
+		{"open on charger", false, true, time.Time{}, Decision{Stopped, true, true}},
+		{"closed on battery", true, false, time.Time{}, Decision{Stopped, false, true}},
+		{"open on battery", false, false, time.Time{}, Decision{Stopped, false, true}},
+		{"maintenance open on charger", false, true, active, Decision{Maintenance, true, false}},
+		{"maintenance on battery sleeps normally", true, false, active, Decision{Maintenance, false, false}},
+		{"expired maintenance kills", false, true, expired, Decision{Stopped, true, true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := Decide(Input{c.closed, c.ac, now, c.maintenance})

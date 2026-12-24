@@ -3,13 +3,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-version=${1:?uso: scripts/release.sh v0.1.0}
+version=${1:?usage: scripts/release.sh v0.1.0}
 asset=tentacles-darwin-arm64
 
-[ "$(git branch --show-current)" = main ] || { echo "publique a partir da main" >&2; exit 1; }
-[ -z "$(git status --porcelain)" ] || { echo "há mudanças sem commit" >&2; exit 1; }
+[ "$(git branch --show-current)" = main ] || { echo "release from main" >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "there are uncommitted changes" >&2; exit 1; }
 git fetch -q origin main
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "a main está diferente do GitHub" >&2; exit 1; }
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "main differs from GitHub" >&2; exit 1; }
 
 go vet ./...
 go test -race ./...

@@ -11,7 +11,7 @@ import (
 )
 
 func TestQuoteSurvivesTheShell(t *testing.T) {
-	for _, s := range []string{"a b", "it's", `$HOME "x" \ ;rm`, "", "ação\n2"} {
+	for _, s := range []string{"a b", "it's", `$HOME "x" \ ;rm`, "", "é\n2"} {
 		out, err := exec.Command("/bin/zsh", "-c", "printf %s "+Quote(s)).Output()
 		if err != nil || string(out) != s {
 			t.Errorf("%q became %q (%v)", s, out, err)
@@ -95,7 +95,7 @@ func TestProjectDirRefusesHomeAndAbove(t *testing.T) {
 	if err := os.Mkdir(project, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{"", ".", "/", home, home + "/", filepath.Dir(home), project + "/nada"} {
+	for _, d := range []string{"", ".", "/", home, home + "/", filepath.Dir(home), project + "/missing"} {
 		if _, err := (Client{Dir: d}).projectDir(); err == nil {
 			t.Errorf("%q accepted", d)
 		}

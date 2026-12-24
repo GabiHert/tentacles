@@ -1,12 +1,12 @@
 # tentacles
 
-Leia o README.md antes de mudar algo. Textos para o usuário em português; código e comentários em inglês.
+Read README.md before changing anything. Everything in this repository is in English: code, messages, docs and commits.
 
-- O daemon protege quem emprestou o Mac. Ele não pode depender de `internal/remote`, do OrbStack nem da rede.
-- Nada no código pode supor um Mac, usuário ou endereço específico.
-- Mudança de regra começa em `internal/policy`, com teste.
-- `internal/prepare` roda como root no Mac de outra pessoa: cada passo precisa poder repetir sem estragar o que já existe.
-- Rode `go vet ./... && go test -race ./...` antes de terminar.
-- Teste o daemon com `--dry-run`. Sem isso, ele mata a sessão do usuário dos jobs, inclusive o Claude Code.
-- O MCP não oferece `on`, `off`, `setup`, `deploy`, `add` nem `clean`: só uma pessoa roda esses.
-- Comando novo ou mudado: atualize também `skill/SKILL.md` e o texto de uso em `main.go`.
+- The daemon protects whoever lent the Mac. It must not depend on `internal/remote`, OrbStack or the network.
+- Nothing in the code may assume a specific Mac, user or address.
+- Rule changes start in `internal/policy`, with a test.
+- `internal/prepare` runs as root on someone else's Mac: every step must be safe to repeat and must not damage what is already there.
+- Run `go vet ./... && go test -race ./...` before finishing.
+- Test the daemon with `--dry-run`. Without it, it kills the job user's session, Claude Code included.
+- The MCP server does not offer `on`, `off`, `setup`, `deploy`, `add` or `clean`: only a person runs those.
+- When a command is added or changed, also update `skill/SKILL.md` and the usage text in `main.go`.

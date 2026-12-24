@@ -1,44 +1,45 @@
 ---
 name: tentacles
-description: Roda jobs pesados (testes, builds, treinos, containers) em outros Macs da rede de casa, com o comando tentacles. Use quando o usuário pedir para rodar algo em outro Mac, em um Mac emprestado, em um tentáculo, pelo apelido de um Mac cadastrado ou fora deste Mac; para ver ou cancelar esses jobs; ou para pedir ao Claude Code de outro Mac uma verificação ou limpeza.
+description: Runs heavy jobs (tests, builds, training, containers) on other Macs on the home network, with the tentacles command. Use when the user asks to run something on another Mac, a borrowed Mac, a tentacle, a Mac known by its alias, or anywhere but this Mac; to see or cancel those jobs; or to have the Claude Code on another Mac check or clean something.
 ---
 
-# Macs emprestados
+# Borrowed Macs
 
-Cada Mac cadastrado é de outra pessoa. Ele só trabalha com a tampa fechada e na tomada. Se alguém abre a tampa ou tira o carregador, tudo morre na hora, e isso é o esperado.
+Each Mac on the list belongs to someone else. It works only while its lid is closed and its charger is connected. If someone opens the lid or unplugs it, everything is killed at once, and that is expected.
 
-`tentacles macs` lista os apelidos, o modo de cada um e o padrão. Todo comando abaixo vai para o padrão; para outro Mac, ponha `-m <apelido>` logo depois de `tentacles`.
+`tentacles macs` lists the aliases, the mode of each Mac and the default one. Every command below goes to the default Mac; for another, put `-m <alias>` right after `tentacles`.
 
-## Rodar um job
+## Run a job
 
-1. `tentacles macs`. Escolha um Mac em `trabalhando`. Em `parado`, peça ao usuário para fechar a tampa e ligar o carregador. Em `manutenção`, o job roda, mas avise que a vigilância está pausada.
-2. Na pasta do projeto: `tentacles run --image node:22 -- sh -c "npm ci && npm test"`. O comando imprime o nome do job e volta na hora.
-3. `tentacles jobs` mostra o estado. `tentacles logs <job>` mostra a saída. `tentacles logs -f <job>` espera até o fim, então rode em segundo plano.
-4. `tentacles pull <caminho>` traz um resultado, como `tentacles pull dist`. Ele sobrescreve o arquivo local de mesmo nome.
+1. `tentacles macs`. Choose a Mac in `working`. If it is `stopped`, ask the user to close its lid and connect the charger. In `maintenance` the job runs, but tell the user that the watch is paused.
+2. In the project folder: `tentacles run --image node:22 -- sh -c "npm ci && npm test"`. It prints the job name and returns at once.
+3. `tentacles jobs` shows the state. `tentacles logs <job>` shows the output. `tentacles logs -f <job>` waits until the end, so run it in the background.
+4. `tentacles pull <path>` brings a result back, such as `tentacles pull dist`. It overwrites local files of the same name.
 
-O que saber:
+Good to know:
 
-- A pasta vira `/app` no container. Ficam de fora `.git`, `.env*`, `node_modules` e o que está no `.gitignore`.
-- Cada Mac roda um job por vez. Memória e disco são limitados pelo dono e podem ser poucos.
-- Um job morto não recomeça sozinho. `Exited (0)` em `tentacles jobs` é sucesso. Outro código é falha ou corte; `tentacles status` ajuda a distinguir.
-- `sem resposta` quer dizer que o Mac está dormindo, fora da rede, esperando a senha depois de reiniciar ou sem o tentacles instalado. Avise o usuário em vez de insistir.
+- The folder becomes `/app` in the container. `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists are left out.
+- Each Mac runs one job at a time. Its memory and disk are capped and may be small.
+- A killed job does not restart on its own. `Exited (0)` in `tentacles jobs` is success. Another code is a failure or a kill; `tentacles status` helps tell them apart.
+- `no answer` means the Mac is asleep, off the network, waiting for a password after a restart, or does not have tentacles installed. Tell the user instead of retrying.
 
-## Claude Code do outro Mac
+## Claude Code on the other Mac
 
-`tentacles claude "pergunta"` roda `claude -p` lá, na pasta do usuário, e devolve JSON. A resposta está em `result`, e `is_error` diz se falhou.
+`tentacles claude "question"` runs `claude -p` there, in the user's home folder, and prints JSON. The answer is in `result`, and `is_error` says whether it failed.
 
-- Sem opções, o que precisaria de aprovação é negado. Bom para verificar: `tentacles claude "o que ocupa mais espaço em ~/Library/Caches? Não apague nada."`
-- Para mudar algo, libere só o necessário, como `--allowedTools "Bash(brew cleanup:*)"`. Mostre antes ao usuário o que vai mudar e espere o sim.
-- Nunca use `--dangerously-skip-permissions`: o Mac é de outra pessoa.
+- Without options, anything that needs approval is denied. Good for checks: `tentacles claude "What takes the most space in ~/Library/Caches? Do not delete anything."`
+- To change something, allow only what is needed, such as `--allowedTools "Bash(brew cleanup:*)"`. First show the user what will change and wait for a yes.
+- Never use `--dangerously-skip-permissions`: the Mac belongs to someone else.
+- If it says it is not set up, ask the user to run `tentacles claude-login`.
 
-## Preparar um Mac novo
+## Prepare a new Mac
 
-`tentacles setup <apelido> <usuario@mac.local>` faz tudo, mas pede senhas. Não rode você: dê o comando ao usuário, para ele rodar no Terminal. Antes, no Mac novo, ele precisa criar um usuário administrador só para os jobs e ligar o Login Remoto.
+`tentacles setup <alias> <user@mac.local>` does everything but asks for passwords. Do not run it yourself: give the user the command to run in Terminal. Before that, on the new Mac, they must create an administrator user just for jobs and turn on Remote Login.
 
-## Só com o pedido do usuário
+## Only when the user asks
 
-- `tentacles on`: com a tampa aberta, fecha a sessão dele lá, com o que não estiver salvo.
-- `tentacles off`: pausa a proteção do dono do Mac por 1 hora.
-- `tentacles cancel`, `clean`, `setup`, `claude-login`, `deploy`, `add`, `use` e `remove`.
+- `tentacles on`: with the lid open, it ends the user's session there, with any unsaved work.
+- `tentacles off`: pauses the owner's protection for 1 hour.
+- `tentacles cancel`, `clean`, `setup`, `claude-login`, `deploy`, `add`, `use` and `remove`.
 
-Antes de mandar um projeto que pareça ser da empresa do usuário, pergunte se pode. Não mande segredos: o disco dos jobs pode não ser protegido por senha.
+Before sending a project that looks like it belongs to the user's employer, ask whether that is allowed. Never send secrets: the jobs disk may not be protected by a password.

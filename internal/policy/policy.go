@@ -9,9 +9,9 @@ const MaxMaintenance = time.Hour
 type Mode string
 
 const (
-	Working     Mode = "trabalhando"
-	Stopped     Mode = "parado"
-	Maintenance Mode = "manutenção"
+	Working     Mode = "working"
+	Stopped     Mode = "stopped"
+	Maintenance Mode = "maintenance"
 )
 
 type Input struct {

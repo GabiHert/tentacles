@@ -30,39 +30,42 @@ import (
 	"tentacles/internal/remote"
 )
 
-const usage = `uso: tentacles [-m apelido] <comando>
+const usage = `usage: tentacles [-m alias] <command>
 
-Sem -m, o comando vai para o Mac padrão.
+Without -m, the command goes to the default Mac.
 
-Macs emprestados:
-  setup <apelido> <usuario@mac>   prepara um Mac novo inteiro e cadastra
-        [--disk 20] [--memory 4]  limites em GB, antes do apelido
-  add <apelido> <usuario@mac>     só cadastra um Mac já preparado
-  macs                            lista os Macs e o modo de cada um
-  use <apelido>                   escolhe o Mac padrão
-  remove <apelido>                tira um Mac da lista
-  deploy                          instala lá esta versão do tentacles (pede a senha)
+Borrowed Macs:
+  setup <alias> <user@mac>       prepare a new Mac from start to finish and add it
+        [--disk 20] [--memory 4] limits in GB, given before the alias
+  add <alias> <user@mac>         only add a Mac that is already prepared
+  macs                           list the Macs and the mode of each
+  use <alias>                    choose the default Mac
+  remove <alias>                 take a Mac off the list
+  deploy                         install this version there (asks for the password)
 
 Jobs:
-  run --image <img> -- <comando>  copia a pasta atual e roda o comando lá
-  jobs                            lista os jobs
-  logs [-f] [job]                 mostra a saída (sem nome, a do último job)
-  cancel <job>                    mata um job
-  pull <caminho>                  traz um resultado do projeto de volta
-  clean                           apaga jobs terminados e imagens sem uso
-  claude <argumentos>             roda o Claude Code lá e devolve JSON
-  version                         mostra a versão instalada
-  claude-login                    instala e autoriza o Claude Code lá
-  mcp                             servidor MCP, para o Claude Desktop e outros apps
+  run --image <img> -- <command> copy the current folder and run the command there
+  jobs                           list the jobs
+  logs [-f] [job]                show the output (the latest job's if not named)
+  cancel <job>                   kill a job
+  pull <path>                    bring a result back into the project
+  clean                          delete finished jobs and unused images
 
-Vigilância:
-  on                              religa a vigilância
-  off                             manutenção por 1 hora: nada morre com a tampa aberta
-  status                          mostra o modo, a tampa e o carregador
+Claude:
+  claude <arguments>             run Claude Code there and print JSON
+  claude-login                   install and authorize Claude Code there
+  mcp                            MCP server, for Claude Desktop and other apps
 
-No Mac emprestado, com sudo:
-  install --user <usuário dos jobs>
-  prepare --user <usuário> [--disk 20]
+Watch:
+  on                             resume the watch
+  off                            maintenance for 1 hour: an open lid kills nothing
+  status                         show the mode, the lid and the charger
+
+  version                        show the installed version
+
+On the borrowed Mac, with sudo:
+  install --user <job user>
+  prepare --user <job user> [--disk 20]
   uninstall
 `
 
@@ -83,7 +86,7 @@ func run(args []string) error {
 	alias := ""
 	if len(args) > 0 && args[0] == "-m" {
 		if len(args) < 3 {
-			return errors.New("uso: tentacles -m <apelido> <comando>")
+			return errors.New("usage: tentacles -m <alias> <command>")
 		}
 		alias, args = args[1], args[2:]
 	}
@@ -95,7 +98,7 @@ func run(args []string) error {
 	switch cmd {
 	case "on", "off", "status":
 		if len(rest) != 0 {
-			return errors.New("argumento a mais")
+			return errors.New("too many arguments")
 		}
 		return control(alias, cmd)
 	case "run", "jobs", "logs", "cancel", "pull", "clean", "claude", "claude-login", "deploy":
@@ -106,7 +109,7 @@ func run(args []string) error {
 		return runRemote(context.Background(), r, cmd, rest)
 	}
 	if alias != "" {
-		return fmt.Errorf("-m não vale para %s", cmd)
+		return fmt.Errorf("-m does not apply to %s", cmd)
 	}
 	switch cmd {
 	case "setup":
@@ -124,19 +127,19 @@ func run(args []string) error {
 		return runDaemon(rest)
 	case "install":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-		name := fs.String("user", "", "usuário dos jobs")
+		name := fs.String("user", "", "job user")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
 		if err := install.Install(*name); err != nil {
 			return err
 		}
-		fmt.Println("instalado, em manutenção por 1 hora")
+		fmt.Println("installed, in maintenance for 1 hour")
 		return nil
 	case "prepare":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-		name := fs.String("user", "", "usuário dos jobs")
-		disk := fs.Int("disk", 20, "limite de disco dos jobs, em GB")
+		name := fs.String("user", "", "job user")
+		disk := fs.Int("disk", 20, "disk limit for jobs, in GB")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -145,13 +148,13 @@ func run(args []string) error {
 		if err := install.Uninstall(); err != nil {
 			return err
 		}
-		fmt.Println("removido, sono de volta ao normal")
+		fmt.Println("removed, sleep is back to normal")
 		return nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
 	}
-	return fmt.Errorf("comando desconhecido: %s", cmd)
+	return fmt.Errorf("unknown command: %s", cmd)
 }
 
 // control talks to the daemon on this Mac, or to a borrowed one over SSH.
@@ -166,7 +169,7 @@ func control(alias, cmd string) error {
 			return nil
 		}
 		if os.Getenv("SSH_CONNECTION") != "" {
-			return errors.New("o daemon não está rodando neste Mac")
+			return errors.New("the daemon is not running on this Mac")
 		}
 	}
 	r, err := findMac(alias)
@@ -200,13 +203,13 @@ func loadMacs() (*macs.List, error) {
 // setup prepares a new Mac and only then adds it to the list.
 func setup(args []string) error {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
-	disk := fs.Int("disk", 20, "limite de disco dos jobs, em GB")
-	memory := fs.Int("memory", 4, "limite de memória dos containers, em GB")
+	disk := fs.Int("disk", 20, "disk limit for jobs, in GB")
+	memory := fs.Int("memory", 4, "memory limit for containers, in GB")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 {
-		return errors.New("uso: tentacles setup [--disk 20] [--memory 4] <apelido> <usuario@mac.local>")
+		return errors.New("usage: tentacles setup [--disk 20] [--memory 4] <alias> <user@mac.local>")
 	}
 	alias, host := fs.Arg(0), fs.Arg(1)
 	l, err := loadMacs()
@@ -223,7 +226,7 @@ func setup(args []string) error {
 	if err := manage("add", fs.Args()); err != nil {
 		return err
 	}
-	fmt.Printf("\nPronto. Feche a tampa do outro Mac, na tomada, e rode: tentacles -m %s on\n", alias)
+	fmt.Printf("\nDone. Close the other Mac's lid, on the charger, and run: tentacles -m %s on\n", alias)
 	return nil
 }
 
@@ -239,7 +242,7 @@ func manage(cmd string, args []string) error {
 	}
 	want := map[string]int{"add": 2, "macs": 0, "use": 1, "remove": 1}[cmd]
 	if len(args) != want {
-		return fmt.Errorf("tentacles %s precisa de %d argumento(s)", cmd, want)
+		return fmt.Errorf("tentacles %s needs %d argument(s)", cmd, want)
 	}
 	switch cmd {
 	case "macs":
@@ -264,7 +267,7 @@ func manage(cmd string, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("skill instalado:", p)
+	fmt.Println("skill installed:", p)
 	fmt.Printf("%s: %s\n", args[0], remote.Client{Host: l.Macs[args[0]]}.Mode(context.Background()))
 	return nil
 }
@@ -274,11 +277,11 @@ func listMacs(l *macs.List) error {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "MAC\tMODO\tENDEREÇO")
+	fmt.Fprintln(w, "MAC\tMODE\tADDRESS")
 	for _, m := range l.Status(context.Background()) {
 		name := m.Alias
 		if m.Default {
-			name += " (padrão)"
+			name += " (default)"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\n", name, m.Mode, l.Macs[m.Alias])
 	}
@@ -301,27 +304,27 @@ func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) 
 	switch cmd {
 	case "run":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-		image := fs.String("image", "", "imagem do container, como node:22")
+		image := fs.String("image", "", "container image, such as node:22")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if *image == "" || strings.HasPrefix(*image, "-") || fs.NArg() == 0 {
-			return errors.New("uso: tentacles run --image node:22 -- npm test")
+			return errors.New("usage: tentacles run --image node:22 -- npm test")
 		}
 		return r.Run(ctx, *image, fs.Args())
 	case "logs":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-		follow := fs.Bool("f", false, "acompanha até o fim")
+		follow := fs.Bool("f", false, "follow until the end")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if fs.NArg() > 1 {
-			return errors.New("uso: tentacles logs [-f] [job]")
+			return errors.New("usage: tentacles logs [-f] [job]")
 		}
 		return r.Logs(ctx, fs.Arg(0), 0, *follow)
 	case "cancel", "pull":
 		if len(args) != 1 {
-			return fmt.Errorf("tentacles %s precisa de um argumento", cmd)
+			return fmt.Errorf("tentacles %s needs one argument", cmd)
 		}
 		if cmd == "cancel" {
 			return r.Cancel(ctx, args[0])
@@ -329,12 +332,12 @@ func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) 
 		return r.Pull(ctx, args[0])
 	case "claude":
 		if len(args) == 0 {
-			return errors.New(`uso: tentacles claude "o que fazer"`)
+			return errors.New(`usage: tentacles claude "what to do"`)
 		}
 		return r.Claude(ctx, args)
 	}
 	if len(args) != 0 {
-		return errors.New("argumento a mais")
+		return errors.New("too many arguments")
 	}
 	switch cmd {
 	case "jobs":
@@ -342,7 +345,7 @@ func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) 
 	case "clean":
 		return r.Clean(ctx)
 	case "claude-login":
-		fmt.Print("Rode \"claude setup-token\" neste Mac, em outra janela, e cole o token aqui (ele não aparece): ")
+		fmt.Print("Run \"claude setup-token\" on this Mac, in another window, and paste the token here (it stays hidden): ")
 		token, err := term.ReadPassword(int(os.Stdin.Fd()))
 		fmt.Println()
 		if err != nil {
@@ -353,7 +356,7 @@ func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) 
 	if err := r.Deploy(ctx); err != nil {
 		return err
 	}
-	fmt.Println("com a tampa fechada, volte a trabalhar com: tentacles on")
+	fmt.Println("with the lid closed, go back to work with: tentacles on")
 	return nil
 }
 
@@ -364,22 +367,22 @@ func printStatus(s daemon.Status) {
 		}
 		return f
 	}
-	fmt.Printf("modo: %s\ntampa: %s\nenergia: %s\n", s.Mode,
-		yes(s.LidClosed, "fechada", "aberta"), yes(s.OnAC, "tomada", "bateria"))
+	fmt.Printf("mode: %s\nlid: %s\npower: %s\n", s.Mode,
+		yes(s.LidClosed, "closed", "open"), yes(s.OnAC, "charger", "battery"))
 	if !s.MaintenanceUntil.IsZero() {
-		fmt.Printf("manutenção até: %s\n", s.MaintenanceUntil.Local().Format("15:04"))
+		fmt.Printf("maintenance until: %s\n", s.MaintenanceUntil.Local().Format("15:04"))
 	}
 	if s.SensorError != "" {
-		fmt.Printf("sensores: %s\n", s.SensorError)
+		fmt.Printf("sensors: %s\n", s.SensorError)
 	}
 }
 
 func runDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
-	name := fs.String("user", "", "usuário dos jobs")
-	dry := fs.Bool("dry-run", false, "só registra o que faria")
-	socket := fs.String("socket", ctl.Socket, "caminho do socket")
-	statePath := fs.String("state", install.StatePath, "arquivo de estado")
+	name := fs.String("user", "", "job user")
+	dry := fs.Bool("dry-run", false, "only log what it would do")
+	socket := fs.String("socket", ctl.Socket, "socket path")
+	statePath := fs.String("state", install.StatePath, "state file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -392,10 +395,10 @@ func runDaemon(args []string) error {
 		return err
 	}
 	if uid == 0 {
-		return errors.New("o usuário dos jobs não pode ser o root")
+		return errors.New("the job user cannot be root")
 	}
 	if !*dry && os.Geteuid() != 0 {
-		return errors.New("o daemon precisa de root")
+		return errors.New("the daemon needs root")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -409,18 +412,18 @@ func runDaemon(args []string) error {
 	d := &daemon.Daemon{Sys: sys, StatePath: *statePath, Now: time.Now}
 	if err := d.Load(); err != nil {
 		// Protecting the owner matters more than remembering maintenance.
-		log.Printf("estado ignorado: %v", err)
+		log.Printf("state ignored: %v", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	if l, err := ctl.Listen(*socket, uid); err != nil {
-		log.Printf("sem socket, o comando tentacles não vai funcionar: %v", err)
+		log.Printf("no socket, the tentacles command will not work: %v", err)
 	} else {
 		defer l.Close()
 		go ctl.Serve(l, d)
 	}
-	log.Printf("vigiando os processos de %s", *name)
+	log.Printf("watching the processes of %s", *name)
 	d.Run(ctx)
 	return nil
 }

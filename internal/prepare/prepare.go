@@ -31,13 +31,13 @@ const (
 
 func Run(username string, diskGB int) error {
 	if os.Geteuid() != 0 {
-		return errors.New("rode com sudo")
+		return errors.New("run it with sudo")
 	}
 	if runtime.GOARCH != "arm64" {
-		return errors.New("só funciona em Mac com Apple Silicon")
+		return errors.New("this needs a Mac with Apple Silicon")
 	}
 	if diskGB < 5 {
-		return errors.New("o disco dos jobs precisa de pelo menos 5 GB")
+		return errors.New("the jobs disk needs at least 5 GB")
 	}
 	u, err := user.Lookup(username)
 	if err != nil {
@@ -48,17 +48,17 @@ func Run(username string, diskGB int) error {
 		return err
 	}
 	if uid < 500 {
-		return fmt.Errorf("%s não é um usuário comum", username)
+		return fmt.Errorf("%s is not a regular user", username)
 	}
 	if groups, err := u.GroupIds(); err != nil || !slices.Contains(groups, "80") {
-		return fmt.Errorf("%s precisa ser administrador deste Mac", username)
+		return fmt.Errorf("%s must be an administrator of this Mac", username)
 	}
 	for _, s := range []struct {
 		name string
 		do   func() error
 	}{
-		{"SSH só com chave para " + username, func() error { return secureSSH(username) }},
-		{fmt.Sprintf("volume Jobs, com limite de %d GB", diskGB), func() error { return makeVolume(uid, diskGB) }},
+		{"key-only SSH for " + username, func() error { return secureSSH(username) }},
+		{fmt.Sprintf("Jobs volume, capped at %d GB", diskGB), func() error { return makeVolume(uid, diskGB) }},
 		{"OrbStack", func() error { return installOrb(orbApp, username) }},
 		{"daemon", func() error { return install.Install(username) }},
 	} {
@@ -126,20 +126,20 @@ func makeVolume(uid, diskGB int) error {
 			return err
 		}
 		if int(fi.Sys().(*syscall.Stat_t).Uid) != uid {
-			return errors.New("já existe um volume Jobs de outro usuário")
+			return errors.New("there is already a Jobs volume owned by another user")
 		}
-		fmt.Println("  já existe, mantido como está")
+		fmt.Println("  already there, left as it is")
 		return nil
 	}
 	if _, err := os.Lstat(volume); err == nil {
-		return fmt.Errorf("%s existe, mas não é um volume", volume)
+		return fmt.Errorf("%s exists but is not a volume", volume)
 	}
 	var st syscall.Statfs_t
 	if err := syscall.Statfs("/", &st); err != nil {
 		return err
 	}
 	if free := int(st.Bavail * uint64(st.Bsize) / 1e9); free < diskGB+spareGB {
-		return fmt.Errorf("só há %d GB livres; são precisos %d GB, para sobrar %d GB para o dono", free, diskGB+spareGB, spareGB)
+		return fmt.Errorf("only %d GB free; %d GB are needed, to leave %d GB for the owner", free, diskGB+spareGB, spareGB)
 	}
 	container, err := containerOf("/")
 	if err != nil {
@@ -163,7 +163,7 @@ func containerOf(path string) (string, error) {
 	c.Stdin = bytes.NewReader(plist)
 	out, err := c.Output()
 	if err != nil {
-		return "", errors.New("o disco não é APFS")
+		return "", errors.New("the disk is not APFS")
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -176,7 +176,7 @@ func addVolume(container, name string, gb int) error {
 // installOrb downloads OrbStack, checks who signed it and copies it to app.
 func installOrb(app, owner string) (err error) {
 	if _, err := os.Stat(app); err == nil {
-		fmt.Println("  já instalado")
+		fmt.Println("  already installed")
 		return verifyOrb(app)
 	}
 	tmp, err := os.MkdirTemp("", "tentacles")
@@ -185,7 +185,7 @@ func installOrb(app, owner string) (err error) {
 	}
 	defer os.RemoveAll(tmp)
 	dmg, mount := filepath.Join(tmp, "orb.dmg"), filepath.Join(tmp, "mnt")
-	fmt.Println("  baixando, cerca de 470 MB")
+	fmt.Println("  downloading, about 470 MB")
 	if _, err := run("/usr/bin/curl", "-fsSL", "--proto", "=https", "-o", dmg, orbURL); err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func installOrb(app, owner string) (err error) {
 
 func verifyOrb(app string) error {
 	if _, err := run("/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", orbSigner, app); err != nil {
-		return fmt.Errorf("a assinatura do OrbStack não confere: %w", err)
+		return fmt.Errorf("the OrbStack signature does not match: %w", err)
 	}
 	return nil
 }

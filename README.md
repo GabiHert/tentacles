@@ -1,113 +1,113 @@
-<p align="center"><img src="assets/icon.svg" width="160" alt="Polvo segurando dois MacBooks fechados"></p>
+<p align="center"><img src="assets/icon.svg" width="160" alt="An octopus holding two closed MacBooks"></p>
 
 # tentacles
 
-Transforma Macs emprestados em extensões do seu. Você manda jobs por SSH, e cada Mac só trabalha com a tampa fechada e na tomada. Se alguém abre a tampa ou tira o carregador, o daemon mata todos os processos do usuário dos jobs e devolve o sono ao macOS.
+Turns borrowed Macs into extensions of your own. You send jobs over SSH, and each Mac works only while its lid is closed and its charger is connected. If someone opens the lid or unplugs it, a daemon kills every process of the job user and gives sleep back to macOS.
 
-## Começar
+## Getting started
 
-São dois Macs com Apple Silicon na mesma rede: o **seu**, de onde saem os jobs, e o **emprestado**, onde eles rodam.
+You need two Macs with Apple Silicon on the same network: **yours**, which sends the jobs, and the **borrowed** one, which runs them.
 
-### 1. No Mac emprestado, com a autorização do dono
+### 1. On the borrowed Mac, with its owner's permission
 
-1. Em Ajustes do Sistema > Usuários e Grupos, crie um usuário **administrador** só para os jobs. Não use a conta do dono: o tentacles mata tudo o que esse usuário estiver rodando.
-2. Em Ajustes do Sistema > Geral > Compartilhamento, ligue o **Login Remoto** e permita o acesso desse usuário.
-3. Anote o endereço que aparece ali, como `mac-da-sala.local`.
-4. Deixe o Mac na tomada, com a tampa aberta.
+1. In System Settings > Users & Groups, create an **administrator** user just for jobs. Do not use the owner's account: tentacles kills everything this user is running.
+2. In System Settings > General > Sharing, turn on **Remote Login** and allow access for that user.
+3. Note the address shown there, such as `office-mac.local`.
+4. Leave the Mac on its charger with the lid open.
 
-### 2. No seu Mac
+### 2. On your Mac
 
-Instale o comando:
+Install the command:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/GabiHert/tentacles/main/install.sh | sh
 ```
 
-Abra outra janela do Terminal e prepare o Mac emprestado. `sala` é o apelido que você vai usar para ele, e `jobs` é o usuário criado no passo 1:
+Open a new Terminal window and prepare the borrowed Mac. `office` is the alias you will use for it, and `jobs` is the user from step 1:
 
 ```bash
-tentacles setup sala jobs@mac-da-sala.local
+tentacles setup office jobs@office-mac.local
 ```
 
-Na primeira vez, o SSH pede para confirmar o endereço (`yes`) e a senha do usuário. Depois, o `sudo` pede a mesma senha. O resto é automático:
+The first time, SSH asks you to confirm the address (`yes`) and for the user's password. Then `sudo` asks for the same password. The rest is automatic:
 
-- cria uma chave SSH, se você não tiver, e desliga o login por senha **só para o usuário dos jobs**;
-- cria o volume `Jobs`, com limite de 20 GB;
-- instala o OrbStack, depois de conferir a assinatura, com limite de 4 GB de memória;
-- instala o daemon, em manutenção por 1 hora;
-- roda um container de teste, cadastra o Mac e instala o skill do Claude Code.
+- creates an SSH key if you have none, and turns off password login **for the job user only**;
+- creates the `Jobs` volume, capped at 20 GB;
+- installs OrbStack after checking its signature, capped at 4 GB of memory;
+- installs the daemon, in maintenance for 1 hour;
+- runs a test container, adds the Mac to your list and installs the Claude Code skill.
 
-Para outros limites: `tentacles setup --disk 40 --memory 8 sala jobs@mac-da-sala.local`. Se algo falhar no meio, corrija e rode o mesmo comando de novo.
+For other limits: `tentacles setup --disk 40 --memory 8 office jobs@office-mac.local`. If a step fails, fix the cause and run the same command again.
 
-### 3. Começar a trabalhar
+### 3. Start working
 
-Feche a tampa do Mac emprestado, na tomada, e rode no seu:
+Close the borrowed Mac's lid, on its charger, and run on yours:
 
 ```bash
-tentacles -m sala on
+tentacles -m office on
 ```
 
-Quando aparecer `modo: trabalhando`, ele está pronto.
+It is ready when you see `mode: working`.
 
-### Bom saber
+### Good to know
 
-- **FileVault:** depois de reiniciar, o Mac emprestado para na tela de senha, e nada roda até alguém destravá-lo com uma senha.
-- **Segredos:** o volume `Jobs` não é protegido pelo FileVault.
-- **OrbStack:** é grátis só para uso pessoal. Veja a [licença](https://docs.orbstack.dev/licensing).
-- **Atualizar:** rode o instalador de novo e depois `tentacles -m sala deploy`.
-- **Remover:** no Mac emprestado, `sudo tentacles uninstall` tira o daemon. O OrbStack, o volume e a regra em `/etc/ssh/sshd_config.d/050-tentacles.conf` ficam, para você apagar se quiser.
-- **Registro:** `/var/log/tentacles.log`, no Mac emprestado.
+- **FileVault:** after a restart, the borrowed Mac stops at the password screen, and nothing runs until someone unlocks it.
+- **Secrets:** FileVault does not protect the `Jobs` volume.
+- **OrbStack:** free for personal use only. See its [license](https://docs.orbstack.dev/licensing).
+- **Update:** run the installer again, then `tentacles -m office deploy`.
+- **Remove:** on the borrowed Mac, `sudo tentacles uninstall` removes the daemon. OrbStack, the volume and the rule in `/etc/ssh/sshd_config.d/050-tentacles.conf` stay, for you to delete if you want.
+- **Log:** `/var/log/tentacles.log`, on the borrowed Mac.
 
-## Usar
+## Usage
 
 ```bash
-cd meu-projeto
+cd my-project
 tentacles macs
 tentacles run --image node:22 -- sh -c "npm ci && npm test"
 tentacles logs -f
 tentacles pull dist
-tentacles -m sala jobs
+tentacles -m office jobs
 ```
 
-A cópia deixa de fora `.git`, `.env*`, `node_modules` e o que está no `.gitignore`. Cada Mac roda um job por vez. Um job morto pela tampa ainda não recomeça sozinho.
+The copy leaves out `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists. Each Mac runs one job at a time. A job killed by the lid does not restart on its own yet.
 
-`tentacles claude "pergunta"` roda o Claude Code no Mac emprestado e devolve JSON. Antes, rode uma vez `tentacles claude-login`: ele instala o Claude Code lá e guarda um token da sua conta.
+`tentacles claude "question"` runs Claude Code on the borrowed Mac and prints JSON. Run `tentacles claude-login` once first: it installs Claude Code there and stores a token for your account.
 
-## Modos
+## Modes
 
-| Modo | Quando | O que acontece |
+| Mode | When | What happens |
 | --- | --- | --- |
-| trabalhando | tampa fechada, na tomada | jobs liberados |
-| parado | tampa aberta ou sem carregador | tudo do usuário dos jobs morre |
-| manutenção | `tentacles off`, por até 1 hora | nada morre |
+| working | lid closed, on charger | jobs may run |
+| stopped | lid open or no charger | everything the job user runs is killed |
+| maintenance | `tentacles off`, for up to 1 hour | nothing is killed |
 
-Na tomada, o sono fica desligado mesmo com a tampa aberta. Sem isso, o Mac dormiria ao fechar. Sem carregador, o sono volta ao normal em qualquer modo.
+On the charger, sleep stays off even with the lid open. Otherwise the Mac would fall asleep as the lid closes. Without the charger, sleep goes back to normal in every mode.
 
-**Cuidado:** em "parado", morre também a sessão de tela do usuário dos jobs, com o trabalho não salvo. Rode `tentacles off` antes de logar nele.
+**Careful:** "stopped" also ends the job user's own screen session, with any unsaved work. Run `tentacles off` before logging in as that user.
 
-## O que é poupado
+The daemon spares:
 
-- a conexão SSH e o comando `tentacles`;
-- um comando que chegou por SSH há menos de 3 segundos;
-- programas pequenos do macOS, em `/System`, `/Library/Apple`, `/usr/libexec` e `/usr/sbin`.
+- the SSH connection and the `tentacles` command;
+- a command that arrived over SSH less than 3 seconds ago;
+- small macOS programs in `/System`, `/Library/Apple`, `/usr/libexec` and `/usr/sbin`.
 
-## Usar pelo Claude
+## Using it from Claude
 
-O skill, instalado pelo `setup`, basta para o Claude Code. Para o Claude Desktop e outros apps, há um servidor MCP no mesmo binário. No Claude Desktop, abra Settings > Developer > Edit Config, acrescente isto, com o caminho completo, e reinicie o app:
+The skill that `setup` installs is enough for Claude Code. For Claude Desktop and other apps, the same binary has an MCP server. In Claude Desktop, open Settings > Developer > Edit Config, add this with the full path, and restart the app:
 
 ```json
 {
   "mcpServers": {
-    "tentacles": { "command": "/Users/voce/.local/bin/tentacles", "args": ["mcp"] }
+    "tentacles": { "command": "/Users/you/.local/bin/tentacles", "args": ["mcp"] }
   }
 }
 ```
 
-O MCP lista os Macs, roda, acompanha e cancela jobs, traz resultados e faz perguntas ao Claude Code de lá. De propósito, ele não tem `on`, `off`, `setup`, `deploy`, `add` nem `clean`: esses ficam com você.
+The MCP server lists Macs, runs, follows and cancels jobs, brings results back and asks questions to the Claude Code over there. It leaves out `on`, `off`, `setup`, `deploy`, `add` and `clean` on purpose: those stay with you.
 
-## Desenvolver
+## Development
 
-Precisa de Go e das ferramentas de linha de comando da Apple.
+You need Go and Apple's command line tools.
 
 ```bash
 go test -race ./...
@@ -115,20 +115,20 @@ go build -o tentacles .
 ./tentacles daemon --user "$USER" --dry-run --socket /tmp/tentacles.sock --state /tmp/tentacles-state.json
 ```
 
-`TENTACLES_SLOW=1 go test ./internal/prepare` testa também a criação do volume, em um disco virtual, e o download do OrbStack.
+`--dry-run` reads the real sensors but only logs what it would do.
 
-Para publicar uma versão, com a `main` já enviada: `scripts/release.sh v0.2.0`.
+`TENTACLES_SLOW=1 go test ./internal/prepare` also tests creating the volume, on a disk image, and downloading OrbStack.
 
-`--dry-run` lê os sensores de verdade, mas só registra o que faria.
+To publish a version, with `main` already pushed: `scripts/release.sh v0.4.0`.
 
-| Pasta | O que tem |
+| Folder | What it holds |
 | --- | --- |
-| `internal/policy` | as regras dos modos, sem efeito colateral |
-| `internal/daemon`, `sensors`, `procs` | a vigilância, a leitura do Mac e o corte |
-| `internal/ctl` | o socket entre o comando e o daemon |
-| `internal/macs` | a lista de Macs e apelidos |
-| `internal/remote` | jobs, cópia e Claude Code por SSH |
-| `internal/mcpserver` | as ferramentas MCP |
-| `internal/prepare` | a preparação de um Mac novo |
-| `internal/install` | o LaunchDaemon |
-| `skill` | o skill, embutido no binário |
+| `internal/policy` | the rules for each mode, with no side effects |
+| `internal/daemon`, `sensors`, `procs` | the watch, the Mac's state and the kill |
+| `internal/ctl` | the socket between the command and the daemon |
+| `internal/macs` | the list of Macs and aliases |
+| `internal/remote` | jobs, copies and Claude Code over SSH |
+| `internal/mcpserver` | the MCP tools |
+| `internal/prepare` | preparing a new Mac |
+| `internal/install` | the LaunchDaemon |
+| `skill` | the skill, embedded in the binary |

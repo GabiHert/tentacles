@@ -42,10 +42,10 @@ type Reading struct {
 func Read() (Reading, error) {
 	lid, ac := C.lid_closed(), C.on_ac()
 	if lid < 0 {
-		return Reading{}, errors.New("o macOS não informou o estado da tampa")
+		return Reading{}, errors.New("macOS did not report the lid state")
 	}
 	if ac < 0 {
-		return Reading{}, errors.New("o macOS não informou a fonte de energia")
+		return Reading{}, errors.New("macOS did not report the power source")
 	}
 	// macOS omits SleepDisabled until it is first set.
 	return Reading{lid == 1, ac == 1, C.sleep_disabled() == 1}, nil

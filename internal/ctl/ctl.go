@@ -72,15 +72,15 @@ func handle(c net.Conn, h Handler) {
 	var s daemon.Status
 	switch cmd := strings.TrimSpace(string(line)); cmd {
 	case "on":
-		log.Print("comando: on")
+		log.Print("command: on")
 		s, err = h.On()
 	case "off":
-		log.Print("comando: off")
+		log.Print("command: off")
 		s, err = h.Off()
 	case "status":
 		s, err = h.Status()
 	default:
-		err = errors.New("comando desconhecido")
+		err = errors.New("unknown command")
 	}
 	r := response{Status: s}
 	if err != nil {
@@ -92,7 +92,7 @@ func handle(c net.Conn, h Handler) {
 func Call(path, cmd string) (daemon.Status, error) {
 	c, err := net.DialTimeout("unix", path, 3*time.Second)
 	if err != nil {
-		return daemon.Status{}, fmt.Errorf("o daemon não respondeu: %w", err)
+		return daemon.Status{}, fmt.Errorf("the daemon did not answer: %w", err)
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(10 * time.Second))

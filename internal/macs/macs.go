@@ -69,11 +69,11 @@ func (l *List) Save(path string) error {
 
 func check(alias, host string) error {
 	if !validAlias.MatchString(alias) {
-		return fmt.Errorf("apelido inválido: %q (use letras minúsculas, números, - e _)", alias)
+		return fmt.Errorf("invalid alias: %q (use lowercase letters, digits, - and _)", alias)
 	}
 	user, addr, ok := strings.Cut(host, "@")
 	if !ok || user == "" || addr == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, " \t\n") {
-		return fmt.Errorf("endereço inválido: %q (use usuario@mac.local)", host)
+		return fmt.Errorf("invalid address: %q (use user@mac.local)", host)
 	}
 	return nil
 }
@@ -115,17 +115,17 @@ func (l *List) Remove(alias string) error {
 // Get returns a Mac by alias, or the default one when alias is empty.
 func (l *List) Get(alias string) (remote.Host, error) {
 	if len(l.Macs) == 0 {
-		return "", errors.New("nenhum Mac cadastrado: tentacles add <apelido> usuario@mac.local")
+		return "", errors.New("no Macs yet: tentacles setup <alias> user@mac.local")
 	}
 	if alias == "" {
 		alias = l.Default
 	}
 	if alias == "" {
-		return "", errors.New("escolha o Mac padrão: tentacles use <apelido>")
+		return "", errors.New("choose the default Mac: tentacles use <alias>")
 	}
 	h, ok := l.Macs[alias]
 	if !ok {
-		return "", fmt.Errorf("não conheço o Mac %q; cadastrados: %s", alias, strings.Join(l.Aliases(), ", "))
+		return "", fmt.Errorf("unknown Mac %q; known: %s", alias, strings.Join(l.Aliases(), ", "))
 	}
 	return h, nil
 }

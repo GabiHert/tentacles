@@ -17,7 +17,7 @@ func TestSSHClosesPasswordForJobUserOnly(t *testing.T) {
 	}
 	os.WriteFile(inc, []byte(sshdConfig("ana")), 0o644)
 	os.WriteFile(conf, []byte("HostKey "+key+"\nInclude "+inc+"\nX11Forwarding yes\n"), 0o644)
-	for who, want := range map[string]string{"ana": "no", "dono": "yes"} {
+	for who, want := range map[string]string{"ana": "no", "owner": "yes"} {
 		out, err := exec.Command("/usr/sbin/sshd", "-T", "-f", conf, "-C", "user="+who+",host=h,addr=1.2.3.4").CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
@@ -31,7 +31,7 @@ func TestSSHClosesPasswordForJobUserOnly(t *testing.T) {
 }
 
 func TestIsMounted(t *testing.T) {
-	for path, want := range map[string]bool{"/": true, "/usr": false, t.TempDir(): false, "/Volumes/nada-aqui": false} {
+	for path, want := range map[string]bool{"/": true, "/usr": false, t.TempDir(): false, "/Volumes/nothing-here": false} {
 		if got, err := isMounted(path); err != nil || got != want {
 			t.Errorf("%s: got %t, %v", path, got, err)
 		}
@@ -51,7 +51,7 @@ func TestRealSetup(t *testing.T) {
 	}
 	t.Run("volume", func(t *testing.T) {
 		img, mnt := filepath.Join(t.TempDir(), "d.sparseimage"), filepath.Join(t.TempDir(), "m")
-		if _, err := run("/usr/bin/hdiutil", "create", "-size", "8g", "-type", "SPARSE", "-fs", "APFS", "-volname", "TentTeste", img); err != nil {
+		if _, err := run("/usr/bin/hdiutil", "create", "-size", "8g", "-type", "SPARSE", "-fs", "APFS", "-volname", "TentTest", img); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := run("/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img); err != nil {
@@ -62,11 +62,11 @@ func TestRealSetup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := addVolume(c, "TentTesteJobs", 5); err != nil {
+		if err := addVolume(c, "TentTestJobs", 5); err != nil {
 			t.Fatal(err)
 		}
 		out, err := run("/usr/sbin/diskutil", "apfs", "list", c)
-		if err != nil || !strings.Contains(string(out), "TentTesteJobs") || !strings.Contains(string(out), "5000003584") && !strings.Contains(string(out), "5.0 GB") && !strings.Contains(string(out), "5.4 GB") {
+		if err != nil || !strings.Contains(string(out), "TentTestJobs") || !strings.Contains(string(out), "5000003584") && !strings.Contains(string(out), "5.0 GB") && !strings.Contains(string(out), "5.4 GB") {
 			t.Fatalf("%v\n%s", err, out)
 		}
 	})
