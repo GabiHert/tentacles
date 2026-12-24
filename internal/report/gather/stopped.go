@@ -1,4 +1,4 @@
-package report
+package gather
 
 // Whether the software of the extensions is up, as far as their running()
 // says. Such a script is the owner's or the person's own, so report gives it

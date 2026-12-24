@@ -33,6 +33,7 @@ import (
 	"tentacles/internal/prepare"
 	"tentacles/internal/remote"
 	"tentacles/internal/report"
+	"tentacles/internal/report/gather"
 	"tentacles/internal/sensors"
 	"tentacles/internal/stats"
 	"tentacles/skill"
@@ -381,7 +382,7 @@ func runJob(args []string) error {
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(report.QueuedAs(j))
+		return json.NewEncoder(os.Stdout).Encode(gather.QueuedAs(j))
 	case "folder":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		job := fs.String("job", "", "")
@@ -416,10 +417,19 @@ func runJob(args []string) error {
 		}
 		return err
 	case "reserve":
+		// The memory is checked here, before anything is copied.
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		memory := fs.Float64("memory", 0, "GB")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if err := s.CheckMemory(int64(*memory * 1e9)); err != nil {
+			return err
+		}
 		if err := allowed(); err != nil {
 			return err
 		}
-		j, err := s.Reserve(rest[0])
+		j, err := s.Reserve(fs.Arg(0))
 		if err != nil {
 			return err
 		}
@@ -474,7 +484,7 @@ func printReport() error {
 		return err
 	}
 	revive(jobStore(dir, self)) // the app asks often: waiting jobs are not forgotten
-	r, err := report.Build(report.Source{Version: version, Home: dir,
+	r, err := gather.Build(gather.Source{Version: version, Home: dir,
 		Status: func() (report.Status, error) { return ctl.Call(daemonSocket, "status") }})
 	if err != nil {
 		return err

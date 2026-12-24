@@ -1,4 +1,7 @@
-package report
+// Package gather builds, on the borrowed Mac, the report of package report.
+// It is apart so that the daemon, which shares the report's types, links
+// neither the job queue nor what it needs.
+package gather
 
 import (
 	"errors"
@@ -10,70 +13,27 @@ import (
 	"time"
 
 	"tentacles/internal/jobs"
+	"tentacles/internal/report"
 )
 
 // stopWindow is how close to a stop a killed job must have ended to have been
 // killed by it.
 const stopWindow = 5 * time.Second
 
-// Report is what "tentacles report" prints.
-type Report struct {
-	Version     string   `json:"version"`
-	Status      *Status  `json:"status"` // null when the daemon did not answer
-	StatusError string   `json:"status_error,omitempty"`
-	Jobs        []Job    `json:"jobs"` // newest first
-	Extensions  []string `json:"extensions"`
-	// Stopped are the installed extensions whose software is not running.
-	Stopped []string `json:"stopped"`
-	// Unsure are those that could not tell, this time.
-	Unsure []string `json:"unsure"`
-	Claude Claude   `json:"claude"`
-}
-
-type Job struct {
-	Name    string   `json:"name"`
-	Project string   `json:"project"`
-	Command []string `json:"command"`
-	// State is waiting, running, paused, cancelling, cancelled, succeeded,
-	// failed or interrupted.
-	State    string    `json:"state"`
-	ExitCode int       `json:"exit_code"`
-	Cause    string    `json:"cause,omitempty"` // of an interruption: lid or charger
-	Started  time.Time `json:"started,omitzero"`
-	Ended    time.Time `json:"ended,omitzero"`
-	Why      string    `json:"why,omitempty"` // it waits or is paused
-	Queued   time.Time `json:"queued,omitzero"`
-	// OwnFolder is true when its results are in a copy of its own.
-	OwnFolder bool `json:"own_folder,omitempty"`
-}
-
-// Text is the command as the person typed it.
-func (j Job) Text() string {
-	if c := j.Command; len(c) == 3 && c[1] == "-c" && (filepath.Base(c[0]) == "sh" || filepath.Base(c[0]) == "zsh") {
-		return c[2]
-	}
-	return strings.Join(j.Command, " ")
-}
-
-type Claude struct {
-	Installed bool `json:"installed"`
-	SignedIn  bool `json:"signed_in"`
-}
-
 // Source is where a report comes from.
 type Source struct {
 	Version string
 	Home    string // the job user's
-	Status  func() (Status, error)
+	Status  func() (report.Status, error)
 	// ClaudeDirs are where Claude Code may be; empty means where installers
 	// put it.
 	ClaudeDirs []string
 }
 
 // Build gathers the report on the borrowed Mac.
-func Build(src Source) (Report, error) {
-	r := Report{Version: src.Version, Jobs: []Job{}, Extensions: []string{}, Stopped: []string{}, Unsure: []string{}}
-	var stops []Stop
+func Build(src Source) (report.Report, error) {
+	r := report.Report{Version: src.Version, Jobs: []report.Job{}, Extensions: []string{}, Stopped: []string{}, Unsure: []string{}}
+	var stops []report.Stop
 	if s, err := src.Status(); err != nil {
 		r.StatusError = err.Error()
 	} else {
@@ -118,20 +78,20 @@ func Build(src Source) (Report, error) {
 }
 
 // QueuedAs says how a job that was just queued is doing.
-func QueuedAs(j jobs.Job) Queued {
+func QueuedAs(j jobs.Job) report.Queued {
 	d := describe(j, nil, true)
-	return Queued{Name: d.Name, State: d.State, Why: d.Why}
+	return report.Queued{Name: d.Name, State: d.State, Why: d.Why}
 }
 
 // describe turns how the supervisor recorded a job into what happened to it.
 // stops are oldest first, and known is false when the daemon did not give them.
-func describe(j jobs.Job, stops []Stop, known bool) Job {
-	out := Job{Name: j.Name, Project: j.Project, Command: j.Command, State: j.Result, Started: j.Started, Ended: j.Ended,
+func describe(j jobs.Job, stops []report.Stop, known bool) report.Job {
+	out := report.Job{Name: j.Name, Project: j.Project, Command: j.Command, State: j.Result, Started: j.Started, Ended: j.Ended,
 		Why: j.Why, Queued: j.Queued, OwnFolder: j.Copy}
 	// Only the last stops are kept. For a job older than them, what stopped it
 	// is unknown, and must not be guessed from a newer one.
 	forgotten := func(t time.Time) bool {
-		return !known || len(stops) >= MaxStops && stops[0].At.After(t)
+		return !known || len(stops) >= report.MaxStops && stops[0].At.After(t)
 	}
 	switch {
 	case j.Result == "running":

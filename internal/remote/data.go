@@ -155,7 +155,12 @@ func (r Client) startJob(ctx context.Context, cmd []string) (q report.Queued, st
 	}
 	// Warnings are kept from every step, also from those that work.
 	var warnings strings.Builder
-	out, said, err := r.capture(ctx, job("reserve", project))
+	// The memory goes along, to be refused before anything is copied.
+	var memory []string
+	if r.Memory > 0 {
+		memory = []string{fmt.Sprintf("--memory=%g", r.Memory)}
+	}
+	out, said, err := r.capture(ctx, job("reserve", append(memory, project)...))
 	if err != nil && unknown(said, "reserve") {
 		return r.startOneAtATime(ctx, dir, project, cmd)
 	}
@@ -170,22 +175,26 @@ func (r Client) startJob(ctx context.Context, cmd []string) (q report.Queued, st
 	if err := checkFolder(place.Folder); err != nil {
 		return q, warnings.String(), err
 	}
-	said, err = r.upload(ctx, dir, place.Folder)
-	warnings.WriteString(said)
-	if err != nil {
-		// Also when this was given up on: the place would stay taken.
+	// forget gives the place back, also when this was given up on. The other
+	// Mac refuses it for a job that did get in line.
+	forget := func() {
 		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		_, _, _ = r.capture(undo, job("forget", place.Name))
-		return q, warnings.String(), err
 	}
-	args := []string{"--", place.Name}
-	if r.Memory > 0 {
-		args = append([]string{fmt.Sprintf("--memory=%g", r.Memory)}, args...)
-	}
-	out, said, err = r.capture(ctx, job("queue", append(args, cmd...)...))
+	said, err = r.upload(ctx, dir, place.Folder)
 	warnings.WriteString(said)
 	if err != nil {
+		forget()
+		return q, warnings.String(), err
+	}
+	out, said, err = r.capture(ctx, job("queue", append(append(memory, "--", place.Name), cmd...)...))
+	warnings.WriteString(said)
+	if err != nil {
+		// Cut off, it may or may not have got in line: it is left as it is.
+		if !errors.Is(err, ErrNoAnswer) && !errors.Is(err, ErrKeyChanged) && ctx.Err() == nil {
+			forget()
+		}
 		return q, warnings.String(), err
 	}
 	if err := json.Unmarshal([]byte(out), &q); err != nil {
@@ -200,6 +209,9 @@ func (r Client) startJob(ctx context.Context, cmd []string) (q report.Queued, st
 // refuses while one runs.
 func (r Client) startOneAtATime(ctx context.Context, dir, project string, cmd []string) (q report.Queued, stderr string, err error) {
 	var warnings strings.Builder
+	if r.Memory > 0 {
+		warnings.WriteString("tentacles: --memory was ignored: that Mac runs one job at a time until it is updated\n")
+	}
 	_, said, err := r.capture(ctx, job("ready", project))
 	warnings.WriteString(said)
 	if err != nil {
@@ -305,6 +317,9 @@ func (r Client) pull(ctx context.Context, project, path string) (stderr string, 
 	switch {
 	case err != nil && unknown(said, "folder"): // an older Mac has one folder per project
 		said = ""
+		if r.Job != "" {
+			said = "tentacles: --job was ignored: that Mac has one folder per project until it is updated\n"
+		}
 	case err != nil:
 		return said, err
 	case out != "":

@@ -1,4 +1,4 @@
-package report_test
+package gather_test
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 
 	"tentacles/internal/jobs"
 	"tentacles/internal/report"
+	"tentacles/internal/report/gather"
 )
 
 // alive holds the lock of a job's supervisor, as long as the test lasts.
@@ -42,7 +43,7 @@ func TestWaitingAndPausedJobs(t *testing.T) {
 	alive(t, home, "paused")
 	alive(t, home, "runs")
 
-	r, err := report.Build(report.Source{Home: home, Status: func() (report.Status, error) { return report.Status{Mode: "working"}, nil }})
+	r, err := gather.Build(gather.Source{Home: home, Status: func() (report.Status, error) { return report.Status{Mode: "working"}, nil }})
 	if err != nil || len(r.Jobs) != 3 {
 		t.Fatal(r.Jobs, err)
 	}

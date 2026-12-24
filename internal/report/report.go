@@ -4,10 +4,56 @@
 package report
 
 import (
+	"path/filepath"
+	"strings"
 	"time"
 
 	"tentacles/internal/policy"
 )
+
+// Report is what "tentacles report" prints.
+type Report struct {
+	Version     string   `json:"version"`
+	Status      *Status  `json:"status"` // null when the daemon did not answer
+	StatusError string   `json:"status_error,omitempty"`
+	Jobs        []Job    `json:"jobs"` // newest first
+	Extensions  []string `json:"extensions"`
+	// Stopped are the installed extensions whose software is not running.
+	Stopped []string `json:"stopped"`
+	// Unsure are those that could not tell, this time.
+	Unsure []string `json:"unsure"`
+	Claude Claude   `json:"claude"`
+}
+
+type Job struct {
+	Name    string   `json:"name"`
+	Project string   `json:"project"`
+	Command []string `json:"command"`
+	// State is waiting, running, paused, cancelling, cancelled, succeeded,
+	// failed or interrupted.
+	State    string    `json:"state"`
+	ExitCode int       `json:"exit_code"`
+	Cause    string    `json:"cause,omitempty"` // of an interruption: lid or charger
+	Started  time.Time `json:"started,omitzero"`
+	Ended    time.Time `json:"ended,omitzero"`
+	Why      string    `json:"why,omitempty"` // it waits or is paused
+	Queued   time.Time `json:"queued,omitzero"`
+	// OwnFolder is true when its results are in a copy of its own.
+	OwnFolder bool `json:"own_folder,omitempty"`
+}
+
+// Text is the command as the person typed it.
+func (j Job) Text() string {
+	if c := j.Command; len(c) == 3 && c[1] == "-c" && (filepath.Base(c[0]) == "sh" || filepath.Base(c[0]) == "zsh") {
+		return c[2]
+	}
+	return strings.Join(j.Command, " ")
+}
+
+type Claude struct {
+	Installed bool `json:"installed"`
+	SignedIn  bool `json:"signed_in"`
+}
 
 // Status is what the daemon answers.
 type Status struct {

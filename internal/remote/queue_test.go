@@ -84,6 +84,49 @@ case "$last" in *"job ready"*) echo 'tentacles: a job is already running: p-1' >
 	}
 }
 
+// The other Mac is asked about the memory before anything is copied, and a
+// refusal there gives the place back.
+func TestARefusedQueueGivesThePlaceBack(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		code   int
+		forget bool
+	}{{"refused", 1, true}, {"cut off", 255, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFake(t)
+			f.write("ssh.sh", newMac("")+`
+case "$last" in *"job queue"*) `+says(c.code, "tentacles: no")+` ;; esac`)
+			r := f.client()
+			r.Dir, r.Memory = project(t), 2
+			if _, err := r.QueueJob(t.Context(), []string{"true"}); err == nil {
+				t.Fatal("no error")
+			}
+			if l := f.last("ssh", "job reserve"); !strings.HasSuffix(l, "job reserve '--memory=2' 'my-project']") {
+				t.Fatal(l)
+			}
+			if got := f.last("ssh", "job forget") != ""; got != c.forget {
+				t.Fatal("forget:", got)
+			}
+		})
+	}
+}
+
+// An older Mac knows neither --memory nor --job: it is said, not swallowed.
+func TestWhatAnOlderMacIgnoresIsSaid(t *testing.T) {
+	f := newFake(t)
+	f.write("ssh.sh", olderMac)
+	r := f.client()
+	r.Dir, r.Memory, r.Job = project(t), 2, "x-1"
+	if err := errors.Join(r.Run(t.Context(), []string{"true"}), r.Pull(t.Context(), "dist")); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--memory was ignored", "--job was ignored"} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("missing %q in %q", want, f.out.String())
+		}
+	}
+}
+
 func TestAFailedCopyGivesThePlaceBack(t *testing.T) {
 	f := newFake(t)
 	f.write("ssh.sh", newMac(""))

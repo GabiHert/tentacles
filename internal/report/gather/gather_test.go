@@ -1,4 +1,4 @@
-package report_test
+package gather_test
 
 import (
 	"encoding/json"
@@ -13,6 +13,7 @@ import (
 
 	"tentacles/internal/jobs"
 	"tentacles/internal/report"
+	"tentacles/internal/report/gather"
 )
 
 var t0 = time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
@@ -55,7 +56,7 @@ func TestHowJobsEnded(t *testing.T) {
 	job(t, home, "nostart", "failed: no shell", 5, 6) // never ran
 
 	stops := []report.Stop{{At: at(100), Cause: "lid"}, {At: at(200), Cause: "charger"}, {At: at(300), Cause: "lid"}}
-	r, err := report.Build(report.Source{Home: home, Version: "v1", Status: func() (report.Status, error) {
+	r, err := gather.Build(gather.Source{Home: home, Version: "v1", Status: func() (report.Status, error) {
 		return report.Status{Mode: "stopped", Stops: stops}, nil
 	}})
 	if err != nil {
@@ -92,9 +93,9 @@ func TestHowJobsEnded(t *testing.T) {
 
 func TestWhatIsInstalled(t *testing.T) {
 	home, bin := t.TempDir(), t.TempDir()
-	src := report.Source{Home: home, ClaudeDirs: []string{bin},
+	src := gather.Source{Home: home, ClaudeDirs: []string{bin},
 		Status: func() (report.Status, error) { return report.Status{}, errors.New("the daemon did not answer") }}
-	r, err := report.Build(src)
+	r, err := gather.Build(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestWhatIsInstalled(t *testing.T) {
 	token := filepath.Join(home, ".config", "tentacles", "claude-token")
 	put(t, token, "secret-token")
 	os.Chmod(token, 0) // its presence is enough: it is never read
-	r, _ = report.Build(src)
+	r, _ = gather.Build(src)
 	b, _ = json.Marshal(r)
 	if strings.Join(r.Extensions, " ") != "claude-code orbstack" || !r.Claude.Installed || !r.Claude.SignedIn || strings.Contains(string(b), "secret") {
 		t.Fatal(string(b))
@@ -138,7 +139,7 @@ func TestCommandText(t *testing.T) {
 
 func ends(t *testing.T, home string, status func() (report.Status, error)) map[string]string {
 	t.Helper()
-	r, err := report.Build(report.Source{Home: home, Status: status})
+	r, err := gather.Build(gather.Source{Home: home, Status: status})
 	if err != nil {
 		t.Fatal(err)
 	}

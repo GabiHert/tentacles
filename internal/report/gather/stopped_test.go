@@ -1,4 +1,4 @@
-package report_test
+package gather_test
 
 import (
 	"encoding/json"
@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"tentacles/internal/report"
+	"tentacles/internal/report/gather"
 )
 
 func build(t *testing.T, home string) (report.Report, time.Duration) {
 	t.Helper()
 	start := time.Now()
-	r, err := report.Build(report.Source{Home: home,
+	r, err := gather.Build(gather.Source{Home: home,
 		Status: func() (report.Status, error) { return report.Status{}, errors.New("no daemon") }})
 	if err != nil {
 		t.Fatal(err)

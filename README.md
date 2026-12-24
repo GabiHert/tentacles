@@ -87,7 +87,11 @@ Each Mac runs as many jobs at once as fit, up to one per core. The others wait i
 - **Folders:** a second job of a project, or one that waits, works in its own copy of the files as you sent them. `tentacles pull` reads the latest job's folder, or the one of `--job`.
 - **Stopped:** while the lid is open or the charger is out, waiting jobs stay in line and go on once the Mac works again. After a restart of the Mac, they go on at your next command or when the app asks.
 
+A build daemon that several jobs share, such as Gradle's or Bazel's, belongs to the job that started it: its memory is counted there and it ends with that job, which the others then notice.
+
 What a job takes is measured over its whole process tree, and cancelling or pausing reaches it all. It does not reach a process that left the tree, its session and the job's folder before being seen and runs a program of macOS, nor what a job asks another program to run, such as a container or a simulator.
+
+A job's own copy takes no space until something in it changes, but the disk used by jobs, as the app shows it, counts it in full.
 
 `tentacles clean` leaves the folder of a job that has results of its own; `tentacles clean --projects` deletes those too.
 

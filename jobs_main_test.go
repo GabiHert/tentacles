@@ -147,3 +147,15 @@ func TestReserveQueueAndFolder(t *testing.T) {
 		t.Fatal(f.Folder, string(out))
 	}
 }
+
+// Asking for more than the Mac has is refused before a place is taken.
+func TestTooMuchMemoryIsRefusedAtReserve(t *testing.T) {
+	b := borrowedMac(t)
+	_, errOut, err := b.run("job", "reserve", "--memory=100000", "p")
+	if err == nil || !strings.Contains(errOut, "of memory for jobs") {
+		t.Fatal(err, errOut)
+	}
+	if out := b.must("job", "list"); strings.Count(out, "\n") != 1 {
+		t.Fatal("a place was taken:\n" + out)
+	}
+}
