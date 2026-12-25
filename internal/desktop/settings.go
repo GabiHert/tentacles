@@ -66,6 +66,7 @@ func (s *Service) loadSettings() {
 	}
 	s.update.installed = older(s.cfg.Version, s.d.Version)
 	s.cfg.Version = s.d.Version
+	s.update.undone = s.cfg.Tried
 	if s.loginAllowed() && !s.cfg.LoginSet {
 		s.cfg.LoginSet, s.cfg.OpenAtLogin = true, true
 		if err := s.d.SetLoginItem(true); err != nil {

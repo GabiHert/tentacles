@@ -88,6 +88,17 @@ describe('popover', () => {
     lacks('Updated to');
   });
 
+  it('says an update that did not finish, and tries it again', async () => {
+    const s = base();
+    const p = popover({ ...s, app: { ...s.app, update: { state: 'failed', latest: '0.5.1', error: 'other' } } });
+    has('The update did not finish. You still have 0.5.0.');
+    await click('Try again');
+    expect(p.sent('installUpdate')).toEqual([{}]);
+    // A check that found no network is only for whoever asked for it.
+    await p.update({ ...s, app: { ...s.app, update: { state: 'failed', error: 'network' } } });
+    lacks('did not finish');
+  });
+
   it('says why an action failed', async () => {
     popover(base(), { pause: fail('connection') });
     await click('Pause for 1 hour');

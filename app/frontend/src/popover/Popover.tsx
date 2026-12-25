@@ -116,6 +116,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
     error ? { text: error, action: 'Close', go: () => setError('') }
     : state.offline ? { text: 'Your Mac is off the network.' }
     : update.state === 'new' ? { text: `Version ${update.latest} is out.`, action: 'Update', go: () => run('installUpdate', {}) }
+    : update.state === 'failed' && update.error === 'other' && update.latest ? { text: `The update did not finish. You still have ${state.app.version}.`, action: 'Try again', go: () => run('installUpdate', {}) }
     : update.state === 'downloading' ? { text: `Downloading version ${update.latest}. The app restarts by itself.` }
     : update.state === 'updated' && !dismissed ? { text: `Updated to version ${state.app.version}.`, action: 'Close', go: () => setDismissed(true) }
     : undefined;

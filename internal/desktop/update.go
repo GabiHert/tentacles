@@ -28,6 +28,7 @@ type updates struct {
 	checkedAt *time.Time
 	handed    bool   // to the installer: the app quits now
 	tried     string // the release an install was started for, in this run
+	undone    string // the release an earlier run handed over
 }
 
 func (u updates) view() Update {
@@ -41,6 +42,10 @@ func (u updates) view() Update {
 		v.State, v.Error = "failed", u.status.Error
 	case u.failed:
 		v.State, v.Error = "failed", "network"
+	case u.status.Newer && u.undone != "" && u.undone == u.status.Latest:
+		// It was installed and is still newer than this one: it did not start,
+		// and the installer put this version back.
+		v.State, v.Error = "failed", "other"
 	case u.status.Newer:
 		v.State = "new"
 	case u.installed:
