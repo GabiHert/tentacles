@@ -25,6 +25,9 @@ import (
 type guard struct{ stopped string }
 
 func (g guard) Status() (daemon.Status, error) {
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(g.stopped), "says")); err == nil {
+		return daemon.Status{Mode: policy.Mode(b)}, nil
+	}
 	if _, err := os.Stat(g.stopped); err == nil {
 		return daemon.Status{Mode: policy.Stopped}, nil
 	}
@@ -212,5 +215,18 @@ func TestAContainerJobThroughTheCommand(t *testing.T) {
 	}
 	if j := rep.Jobs[0]; j.Image != "alpine" || !j.Keep || j.MemoryGB != 0.5 {
 		t.Fatalf("%+v", j)
+	}
+}
+
+// The guard of 0.2.0 names its modes in Portuguese. It stays in place until
+// the other Mac is updated, and can be tried beside it.
+func TestAGuardFromBeforeEnglishIsUnderstood(t *testing.T) {
+	for mode, ok := range map[policy.Mode]bool{"trabalhando": true, "manutenção": true, "parado": false, "": false} {
+		b := borrowedMac(t)
+		os.WriteFile(filepath.Join(b.home, "says"), []byte(mode), 0o600)
+		_, errOut, err := b.run("job", "allowed")
+		if (err == nil) != ok {
+			t.Errorf("%q: %v %s", mode, err, errOut)
+		}
 	}
 }

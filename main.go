@@ -477,7 +477,11 @@ func allowed() error {
 	if err != nil {
 		return err
 	}
-	if s.Mode != policy.Working && s.Mode != policy.Maintenance {
+	// The guard of 0.2.0 names the same two modes in Portuguese, and stays in
+	// place until its Mac is updated.
+	switch s.Mode {
+	case policy.Working, policy.Maintenance, "trabalhando", "manutenção":
+	default:
 		return errors.New("the Mac is stopped: close its lid and connect the charger")
 	}
 	return nil
