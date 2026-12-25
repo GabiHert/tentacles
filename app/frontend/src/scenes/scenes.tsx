@@ -202,11 +202,21 @@ const paused = queueOf([held, first]);
 const many = queueOf([later('w3', 'npm run lint'), later('w2', 'npm run build'), third, held, first]);
 const popQueue = (name: string, mac: ReturnType<typeof office>) => pop(name, popState(popOffice({ jobs: mac.jobs, versionState: 'current' })));
 
-// Additions to the design: the queue, and software the guard stopped. No board
+// Container jobs: one running, one waiting with a long image name.
+const boxed = { ...first, image: 'node:22' };
+const boxedLater = { ...queued('w4', 'waiting', 'memory is short', 2), command: 'make image', image: 'registry.example.com/acme-team/builder:2.4' };
+const containers = queueOf([boxedLater, boxed]);
+const boxedDone = queueOf([{ ...boxed, state: 'succeeded', ended: at(13, 18) }]);
+const runAgain = dialog('newjob', { values: { folder: '~/code/my-project', cmd: 'npm ci && npm test' }, like: { image: 'node:22' } });
+
+// Additions to the design: container jobs, the queue, and software the guard stopped. No board
 // to compare with.
 const stoppedOffice = office({ extensions: extensions('stopped', 'ok', 'ok', 'ok') });
 
 export const additions: Scene[] = [
+  overview('AddedWinContainer', containers),
+  popQueue('AddedPopContainer', containers),
+  jobsTab('AddedWinRunAgain', boxedDone, { dialog: runAgain }),
   overview('AddedWinQueue', two),
   overview('AddedWinPaused', paused),
   jobsTab('AddedWinMore', many, { job: 'w1' }),

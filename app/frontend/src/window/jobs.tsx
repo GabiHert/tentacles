@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef } from 'react';
 import type { Job, Mac } from '../api';
 import { duration, secondsBetween } from '../shared/format';
+import { Project } from '../shared/Project';
 import { canCancel, isLive } from '../shared/jobs';
 import { useOutput } from './useOutput';
 
@@ -78,7 +79,7 @@ export function JobCard({ job, now, output, canRun, cancel, pull, again, cancelN
         <div>
           <h2 className="mono" id={id}>{job.command}</h2>
           <div>
-            {job.project}, <span className={color}>{result}</span>{held ? job.why && `: ${job.why}` : time && ` ${before} ${time}`}
+            <Project job={job} />, <span className={color}>{result}</span>{held ? job.why && `: ${job.why}` : time && ` ${before} ${time}`}
           </div>
         </div>
         {canCancel(job) && <button type="button" className="btn" aria-label={cancelName} onClick={cancel}>Cancel job</button>}
@@ -109,7 +110,7 @@ export function WaitingLines({ jobs, cancel }: { jobs: Job[]; cancel: (job: stri
         <div className="mac-row" key={job.name}>
           <div>
             <div className="mono">{job.command}</div>
-            <div>{job.project}, waiting{job.why && `: ${job.why}`}</div>
+            <div><Project job={job} />, waiting{job.why && `: ${job.why}`}</div>
           </div>
           <button type="button" className="btn" aria-label={`Cancel, ${job.command}`} onClick={() => cancel(job.name)}>Cancel</button>
         </div>

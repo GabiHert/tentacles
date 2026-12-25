@@ -59,7 +59,11 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const dialogJob = dialogMac?.jobs.find((j) => j.name === dialog?.job);
 
   const password = (target: string, name = mac!.alias) => ask({ kind: 'password', mac: name, target, values: { pw: '' } });
-  const again = (name: string, job?: Job) => ask({ kind: 'newjob', mac: name, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
+  const again = (name: string, job?: Job) => {
+    // Only what the job had, so a plain one is asked for as before.
+    const like = job && Object.fromEntries((['image', 'keep', 'memoryGB'] as const).filter((k) => job[k]).map((k) => [k, job[k]]));
+    ask({ kind: 'newjob', mac: name, like, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
+  };
 
   useLayoutEffect(() => {
     if (dialog && isOver(dialog, dialogMac, state.now)) dialogs.shut();

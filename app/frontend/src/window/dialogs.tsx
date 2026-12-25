@@ -1,11 +1,12 @@
 // Every dialog of the window: its words, its fields and what "yes" does.
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { Actions, Job, Mac, State } from '../api';
 import { useCall } from '../shared/context';
 import { Dialog } from '../shared/Dialog';
 import { codeOf, errorText } from '../shared/errors';
 import { canCancel } from '../shared/jobs';
 import { look } from '../shared/modes';
+import { Image } from '../shared/Project';
 import { extensionTitle } from './extensions';
 
 export type DialogKind = 'newjob' | 'cancel' | 'clean' | 'pull' | 'resume' | 'password' | 'create' | 'remove' | 'connect' | 'disconnect' | 'other' | 'token';
@@ -19,6 +20,8 @@ export interface DialogState {
   /** What a password is for: an extension's name, 'update' or 'repair'. */
   target?: string;
   job?: string;
+  /** What "Run again" keeps of the job. */
+  like?: Pick<Job, 'image' | 'keep' | 'memoryGB'>;
   /** The service said the lid is open, which the screen did not know. */
   told?: boolean;
   check?: boolean;
@@ -111,7 +114,7 @@ type Dialogs = ReturnType<typeof useDialog>;
 interface Field {
   name: string;
   label: string;
-  hint: string;
+  hint: ReactNode;
   password?: boolean;
 }
 
@@ -154,13 +157,16 @@ export function DialogView({ dialogs, state, mac, job, toast, started }: Props) 
           text: 'The folder is copied there without .git, .env files, node_modules and ignored files.',
           fields: [
             { name: 'folder', label: 'Project folder', hint: 'On your Mac' },
-            { name: 'cmd', label: 'Command', hint: 'Runs in that folder, such as npm ci && npm test' },
+            {
+              name: 'cmd', label: 'Command',
+              hint: d.like?.image ? <>Runs in that folder, in a container of <Image name={d.like.image} /></> : 'Runs in that folder, such as npm ci && npm test',
+            },
           ],
           yes: 'Start job',
           off: !v.folder || !v.cmd,
           go: () => submit({
             action: 'startJob',
-            input: { mac: alias, folder: v.folder!, command: v.cmd! },
+            input: { mac: alias, folder: v.folder!, command: v.cmd!, ...d.like },
             busy: `Copying ${project} to ${alias}`,
             words: (e) => (codeOf(e) === 'connection' ? 'The connection dropped while copying. Nothing was started.' : errorText(e, { mac: alias, user })),
             done: (r) => {

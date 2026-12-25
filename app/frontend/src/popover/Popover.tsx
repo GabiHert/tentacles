@@ -6,6 +6,7 @@ import { duration, percent, secondsBetween, size } from '../shared/format';
 import { canCancel, liveJobs, popoverJobs } from '../shared/jobs';
 import { dotted, look, tone, type Look } from '../shared/modes';
 import { Octo } from '../shared/Octo';
+import { Project } from '../shared/Project';
 import { stoppedOn, useStart, type Start } from '../shared/useStart';
 
 export interface PopoverInitial {
@@ -177,20 +178,21 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
   );
 }
 
-function jobLine(job: Job, now: string): { text: string; color: string } {
+/** The words of a job's line; `after` follows its project. */
+function jobLine(job: Job, now: string): { text: string; color: string; after?: boolean } {
   const going = job.state === 'running' || job.state === 'cancelling';
   const end = job.ended ?? (going ? now : undefined);
   const time = end && job.started ? duration(secondsBetween(job.started, end)) : '';
   const why = job.why ? `: ${job.why}` : '';
   const took = (word: string) => (time ? ` ${word} ${time}` : '');
   switch (job.state) {
-    case 'running': return { text: `${job.project}, running for ${time}`, color: 'c-mute' };
+    case 'running': return { after: true, text: `, running for ${time}`, color: 'c-mute' };
     case 'cancelling': return { text: 'Cancelling', color: 'c-mute' };
-    case 'paused': return { text: `${job.project}, paused${why}`, color: 'c-amber' };
-    case 'waiting': return { text: `${job.project}, waiting${why}`, color: 'c-mute' };
-    case 'cancelled': return { text: `${job.project}, cancelled${took('after')}`, color: 'c-mute' };
-    case 'succeeded': return { text: `${job.project}, succeeded${took('in')}`, color: 'c-ink' };
-    case 'failed': return { text: `${job.project}, failed with exit code ${job.exitCode}`, color: 'c-amber' };
+    case 'paused': return { after: true, text: `, paused${why}`, color: 'c-amber' };
+    case 'waiting': return { after: true, text: `, waiting${why}`, color: 'c-mute' };
+    case 'cancelled': return { after: true, text: `, cancelled${took('after')}`, color: 'c-mute' };
+    case 'succeeded': return { after: true, text: `, succeeded${took('in')}`, color: 'c-ink' };
+    case 'failed': return { after: true, text: `, failed with exit code ${job.exitCode}`, color: 'c-amber' };
     case 'interrupted': return {
       text: job.cause === 'lid' ? (time ? `Stopped after ${time}, when the lid opened` : 'Stopped, lid opened')
         : job.cause === 'charger' ? 'Stopped, charger out' : 'Stopped',
@@ -278,7 +280,7 @@ function Details({ mac, look: l, now, confirm, setConfirm, run, resume, starts, 
           <div className="pop-job">
             <div className="grow">
               <div className="pop-cmd mono">{job.command}</div>
-              <div className={`pop-result ${jobLine(job, now).color}`}>{jobLine(job, now).text}</div>
+              <div className={`pop-result ${jobLine(job, now).color}`}>{jobLine(job, now).after && <Project job={job} />}{jobLine(job, now).text}</div>
             </div>
             {canCancel(job) && <button type="button" className="pop-link cancel" aria-label={named('Cancel', job)} onClick={() => setConfirm('cancel', job.name)}>Cancel</button>}
             <button type="button" className="pop-link" aria-label={named('Output', job)} onClick={() => show({ view: 'mac', mac: mac.alias, tab: 'jobs', job: job.name })}>Output</button>
