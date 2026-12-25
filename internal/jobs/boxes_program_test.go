@@ -540,6 +540,7 @@ func TestARestartWithContainers(t *testing.T) {
 	h.write("open", "")
 	syscall.Kill(h.dispatcher(), syscall.SIGKILL)
 	h.killSupervisors()
+	h.killCommands() // or a "logs" left behind says the connection dropped
 	h.write("down", "")
 	h.killBoxes()
 	h.remove("open")
