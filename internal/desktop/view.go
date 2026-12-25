@@ -35,6 +35,7 @@ func jobsOf(all []report.Job, projects map[string]string) []Job {
 			job.Queued = &queued
 		}
 		job.Why, job.OwnFolder = j.Why, j.OwnFolder
+		job.Image, job.Keep, job.MemoryGB = j.Image, j.Keep, j.MemoryGB
 		if dir := projects[j.Project]; dir != "" {
 			job.Folder = tilde(dir)
 		}

@@ -200,7 +200,7 @@ func Seed(w *World, home string) error {
 		{Name: "api-3", Project: "api", Command: []string{"sh", "-c", "go test -race ./..."}, State: "waiting",
 			Why: "needs 4.0 GB of memory, 2.1 GB are free", Queued: now.Add(-time.Minute)},
 		{Name: "my-project-4", Project: "my-project", Command: []string{"sh", "-c", "npm run build"}, State: "running",
-			Started: now.Add(-3 * time.Minute)},
+			Image: "node:22", Started: now.Add(-3 * time.Minute)},
 		{Name: "api-2", Project: "api", Command: []string{"go", "vet", "./..."}, State: "running",
 			Started: now.Add(-6 * time.Minute), OwnFolder: true},
 		{Name: "my-project-2", Project: "my-project", Command: []string{"sh", "-c", "npm test"}, State: "succeeded",

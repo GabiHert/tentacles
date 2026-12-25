@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -361,6 +362,12 @@ func (w *World) job(addr string, m Mac, f []string) int {
 					m.Reserved = map[string]string{}
 				}
 				m.Reserved[name] = rest[0]
+				if image := flag("image"); image != "" {
+					if m.Images == nil {
+						m.Images = map[string]string{}
+					}
+					m.Images[name] = image
+				}
 			})
 			return reply(report.Reservation{Name: name, Folder: ".tentacles/projects/" + rest[0]})
 		}
@@ -379,6 +386,16 @@ func (w *World) job(addr string, m Mac, f []string) int {
 			why = "needs 2.0 GB of memory, 1.1 GB are free"
 		}
 		j := w.enqueue(addr, rest[0], project, rest[1:], why)
+		memory, _ := strconv.ParseFloat(flag("memory"), 64)
+		image, keep := m.Images[rest[0]], slices.Contains(flags, "--keep")
+		w.Set(addr, func(m *Mac) {
+			for i := range m.Report.Jobs {
+				if m.Report.Jobs[i].Name == j.Name {
+					m.Report.Jobs[i].Image, m.Report.Jobs[i].Keep, m.Report.Jobs[i].MemoryGB = image, keep, memory
+				}
+			}
+			delete(m.Images, j.Name)
+		})
 		return reply(report.Queued{Name: j.Name, State: j.State, Why: j.Why})
 	case "folder":
 		return reply(report.Folder{Job: flag("job"), Folder: ".tentacles/projects/" + rest[0]})

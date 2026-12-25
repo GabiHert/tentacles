@@ -343,6 +343,8 @@ func folder(typed string) (string, error) {
 func (s *Service) startJob(in struct {
 	Mac, Folder, Command string
 	MemoryGB             float64
+	Image                string
+	Keep                 bool
 }) (any, error) {
 	m, err := s.machine(in.Mac)
 	if err != nil {
@@ -368,6 +370,7 @@ func (s *Service) startJob(in struct {
 	defer release()
 	c := s.client(m)
 	c.Dir, c.Memory = dir, max(in.MemoryGB, 0)
+	c.Image, c.Keep = strings.TrimSpace(in.Image), in.Keep
 	q, err := c.QueueJob(m.ctx, remote.ShellCommand(in.Command))
 	s.after(m)
 	if err != nil {

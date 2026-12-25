@@ -42,6 +42,9 @@ func TestSeed(t *testing.T) {
 	for _, j := range office.Jobs {
 		states += j.State + " "
 	}
+	if office.Jobs[1].Image != "node:22" || office.Jobs[2].Image != "" {
+		t.Errorf("one running job of the demo is a container job: %+v", office.Jobs)
+	}
 	if states != "waiting running running succeeded failed " || office.Jobs[0].Why == "" || !office.Jobs[0].Started.IsZero() || office.Jobs[4].ExitCode != 1 {
 		t.Errorf("office: %+v", office.Jobs)
 	}

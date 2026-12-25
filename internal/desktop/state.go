@@ -119,6 +119,11 @@ type Job struct {
 	Queued *time.Time `json:"queued,omitempty"`
 	// OwnFolder is true when its results are in a copy of its own.
 	OwnFolder bool `json:"ownFolder,omitempty"`
+	// Image is of a container job; Keep and MemoryGB are what it was started
+	// with, for "Run again".
+	Image    string  `json:"image,omitempty"`
+	Keep     bool    `json:"keep,omitempty"`
+	MemoryGB float64 `json:"memoryGB,omitempty"`
 }
 
 // MarshalJSON sends the start of a job that waits as empty, not as year one.

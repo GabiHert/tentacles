@@ -42,6 +42,8 @@ type Mac struct {
 	OneJob bool `json:"one_job,omitempty"`
 	// Reserved is the project of each job that has a place and no command.
 	Reserved map[string]string `json:"reserved,omitempty"`
+	// Images is the image of each place reserved for a container job.
+	Images map[string]string `json:"images,omitempty"`
 
 	// ClaudeFails is what Claude Code prints when it is tried and fails.
 	ClaudeFails  string `json:"claude_fails,omitempty"`
