@@ -101,6 +101,12 @@ func TestOutputLostInTheMiddleIsSaved(t *testing.T) {
 	h.until("the container goes", func() bool { return !h.has(b.Name) })
 }
 
+// inRun is true once a slow "docker run" has begun.
+func (h rig) inRun() bool {
+	_, err := os.Stat(filepath.Join(h.dir, "in-run"))
+	return err == nil
+}
+
 // killCommands kills the container commands of this test, not the containers.
 func (h rig) killCommands() {
 	all, err := ThisMac{}.Processes()
@@ -123,7 +129,8 @@ func TestAContainerThatComesLateIsKilled(t *testing.T) {
 	h := newRig(t).containers()
 	h.write("slow-run", "")
 	a := h.sendBox("a", "mem:10", "sleep 600", 0.1)
-	h.until("it is being run", func() bool { return h.raw(a.Name).State == stateRunning })
+	// Not before "docker run" itself is under way: the file says running first.
+	h.until("it is being run", h.inRun)
 	h.killSupervisors()
 	h.until("over", func() bool { return h.raw(a.Name).State == stateEnded })
 	h.until("the dispatcher leaves", func() bool { return h.dispatcher() == 0 })

@@ -133,7 +133,10 @@ func fakeDocker(dir string, args []string) {
 		}
 		touch("images/"+name, "")
 	case "run":
-		for n := 0; exists("slow-run") && n < 600; n++ {
+		if exists("slow-run") {
+			touch("in-run", "")
+		}
+		for n := 0; exists("slow-run") && n < 2400; n++ {
 			time.Sleep(50 * time.Millisecond)
 		}
 		var b fakeBox

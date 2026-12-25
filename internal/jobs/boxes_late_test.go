@@ -137,7 +137,8 @@ func TestTheDispatcherWaitsForAContainerBeingMade(t *testing.T) {
 	h := newRig(t).containers()
 	h.write("slow-run", "")
 	a := h.sendBox("a", "mem:10", "sleep 600", 0.1)
-	h.until("it is being run", func() bool { return h.raw(a.Name).State == stateRunning })
+	// Not before "docker run" itself is under way: the file says running first.
+	h.until("it is being run", h.inRun)
 	h.killSupervisors()
 	h.until("over", func() bool { return h.raw(a.Name).State == stateEnded })
 	time.Sleep(time.Second)
