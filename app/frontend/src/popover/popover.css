@@ -6,7 +6,7 @@
 .pop-summary { color: var(--mute); font-size: 13px; }
 .btn.pop-gear { width: 36px; padding: 0; box-sizing: border-box; }
 .pop-notice { margin-top: 12px; padding: 8px 8px 8px 12px; border-radius: 10px; border: 1px solid var(--amber); display: flex; align-items: center; gap: 10px; font-size: 13px; }
-.pop-notice .btn { min-height: 30px; padding: 0 10px; }
+.pop-notice .btn { min-height: 30px; padding: 0 10px; white-space: nowrap; }
 .pop-list { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 .pop-row { display: flex; gap: 10px; }
 .pop-rail { position: relative; width: 44px; flex-shrink: 0; }
