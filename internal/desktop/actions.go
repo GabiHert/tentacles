@@ -64,7 +64,30 @@ func asError(err error) *Error {
 			break
 		}
 	}
+	if said := reason(err); code == "failed" && said != "" {
+		return fail(code, said)
+	}
 	return fail(code, err.Error())
+}
+
+// reason is what the tentacles command of the other Mac said, which is written
+// for people. The last line of any other program may be noise.
+func reason(err error) string {
+	var there *remote.Error
+	if !errors.As(err, &there) {
+		return ""
+	}
+	said, ours := strings.CutPrefix(there.Detail, "tentacles:")
+	said = strings.TrimSpace(said)
+	if !ours || said == "" {
+		return ""
+	}
+	// A sentence starts with a capital, but a job's name stays as it is.
+	first, _, _ := strings.Cut(said, " ")
+	if !strings.ContainsFunc(first, func(r rune) bool { return r < 'a' || r > 'z' }) {
+		said = strings.ToUpper(said[:1]) + said[1:]
+	}
+	return said
 }
 
 type action func(*Service, []byte) (any, error)
