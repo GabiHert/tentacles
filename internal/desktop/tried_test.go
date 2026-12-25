@@ -101,6 +101,9 @@ func TestAReleaseThatRanIsForgotten(t *testing.T) {
 	r := newRig(t)
 	r.show(true)
 	config := filepath.Join(r.home, ".config", "tentacles")
+	if err := os.MkdirAll(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(config, "app.json"), []byte(`{"version": "0.5.0", "tried": "0.5.1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
