@@ -13,8 +13,12 @@ const dist = process.env.TENTACLES_DIST ?? resolve(import.meta.dirname, '../dist
 export class Stack {
   private constructor(readonly home: string, readonly url: string, private server: ChildProcess, readonly log: () => string) {}
 
-  static async start(seededQueue = false): Promise<Stack> {
+  static async start(seededQueue = false, appFile?: object): Promise<Stack> {
     const home = mkdtempSync(join(tmpdir(), 'tentacles-e2e-home-'));
+    if (appFile) {
+      mkdirSync(join(home, '.config', 'tentacles'), { recursive: true });
+      writeFileSync(join(home, '.config', 'tentacles', 'app.json'), JSON.stringify(appFile));
+    }
     const server = spawn(process.env.TENTACLES_DEVSERVER!, ['-port', '0', '-dist', dist], {
       env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, TENTACLES_HOME: home, TMPDIR: tmpdir(), TENTACLES_FAKEMAC_RECORD: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -114,6 +118,8 @@ export function watchConsole(page: Page, into: string[]) {
 interface Fixtures {
   /** Keeps the three live jobs the dev server seeds on office. */
   seededQueue: boolean;
+  /** What app.json holds when the app starts. */
+  appFile: object | undefined;
   stack: Stack;
   consoleErrors: string[];
   win: WindowScreen;
@@ -124,8 +130,9 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   seededQueue: [false, { option: true }],
-  stack: async ({ seededQueue }, use) => {
-    const stack = await Stack.start(seededQueue);
+  appFile: [undefined, { option: true }],
+  stack: async ({ seededQueue, appFile }, use) => {
+    const stack = await Stack.start(seededQueue, appFile);
     await use(stack);
     await stack.stop();
   },
