@@ -380,7 +380,7 @@ func (s Store) containerEnded(d *docker, j Job, e *ending, partial bool) error {
 // A paused one may not take the signal.
 func cancelContainer(s Store, j Job) {
 	d := s.docker(j.Engine)
-	e, err := d.inspect(j.Name)
+	e, err := d.state(j.Name)
 	if err != nil || !e.Ours { // not there yet: its supervisor kills it when it is
 		return
 	}
@@ -397,10 +397,22 @@ var (
 	// patience is how long a tick waits for the software before going on
 	// without it.
 	patience = 3 * time.Second
-	// freshness is how old an answer may be and still be used.
-	freshness = 20 * time.Second
+	// silence is how long the software may take to answer before it counts as
+	// down.
+	silence = 30 * time.Second
+	// lateWait is how long a container that was being made is waited for.
+	lateWait = time.Minute
 	// tidyEvery is how often finished containers are looked over.
 	tidyEvery = time.Minute
+)
+
+// answered is what became of a question to the software.
+type answered int
+
+const (
+	heard  answered = iota
+	asking          // the question is still under way
+	down            // an error, or a long silence
 )
 
 // engineState is what the dispatcher keeps of the software between ticks. What
@@ -426,9 +438,9 @@ type engineAnswer struct {
 	err    error
 }
 
-// ask gets what the software says, or nothing when it takes too long. A late
-// answer is used by the tick that finds it.
-func (g *engineState) ask(bin, mine string, images []string) (engineAnswer, bool) {
+// ask gets what the software says. A late answer is taken by the tick that
+// finds it.
+func (g *engineState) ask(bin, mine string, images []string) (engineAnswer, answered) {
 	wait := time.Duration(0)
 	if g.answer == nil {
 		g.d.bin, g.d.mine = bin, mine
@@ -455,9 +467,18 @@ func (g *engineState) ask(bin, mine string, images []string) (engineAnswer, bool
 	select {
 	case a := <-g.answer:
 		g.answer = nil
-		return a, a.err == nil && time.Since(g.asked) < freshness
+		switch {
+		case a.err != nil:
+			return a, down
+		case time.Since(g.asked) > silence: // too old to act on: asked again
+			return a, asking
+		}
+		return a, heard
 	case <-late.C:
-		return engineAnswer{}, false
+		if time.Since(g.asked) > silence {
+			return engineAnswer{}, down
+		}
+		return engineAnswer{}, asking
 	}
 }
 
@@ -505,15 +526,22 @@ func (s Store) look(jobs []*Job, r *room) *docker {
 		return nil
 	}
 	d := s.docker(first.Engine)
-	a, ok := s.engine.ask(d.bin, d.mine, images)
-	if !ok {
+	a, got := s.engine.ask(d.bin, d.mine, images)
+	switch got {
+	case asking:
+		r.BoxAsking = true
+		return d
+	case down:
 		r.BoxDown = "waiting for " + s.titleOf(first.Extension) + " to answer"
 		if waiting != nil {
 			s.wake(waiting.Extension)
 		}
 		return d
 	}
-	r.BoxTotal, r.BoxMemory, r.BoxCPUs = a.memory, usable(a.memory, s.machine().Memory()), a.cpus
+	r.BoxMemory, r.BoxCPUs = usable(a.memory, s.machine().Memory()), a.cpus
+	if s.shared() != "" { // or what the machine already takes is unknown
+		r.BoxTotal = a.memory
+	}
 	r.Box, r.Others, r.Images = a.used, map[string]bool{}, a.images
 	by := map[string]container{}
 	for _, c := range a.all {
@@ -611,7 +639,7 @@ func (s Store) orphaned(name string) bool {
 
 // tidyBeside looks over finished containers beside the loop, now and then, and
 // at once when disk has become wanted or there is nothing left to do.
-func (s Store) tidyBeside(all []Job, wanted, rest bool) {
+func (s Store) tidyBeside(all []Job, wanted, rest, late bool) {
 	i := slices.IndexFunc(all, func(j Job) bool { return j.Image != "" })
 	if i < 0 {
 		return
@@ -619,7 +647,7 @@ func (s Store) tidyBeside(all []Job, wanted, rest bool) {
 	g := s.engine
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	due := time.Since(g.tidied) >= tidyEvery || wanted && !g.wanted || rest && !g.atRest
+	due := late || time.Since(g.tidied) >= tidyEvery || wanted && !g.wanted || rest && !g.atRest
 	if g.tidying || !due {
 		return
 	}
@@ -670,6 +698,9 @@ func (s Store) tidy(d *docker, jobs []Job, wanted bool) (err error) {
 		if c.up() {
 			s.end(d, c)
 		}
+		if j.Making { // it has come: nothing more to wait for
+			err = errors.Join(err, s.change(j.Name, func(x *Job) error { x.Making = false; return nil }))
+		}
 		over := j.Ended
 		if over.IsZero() {
 			over = j.Lost
@@ -697,11 +728,11 @@ func (s Store) tidy(d *docker, jobs []Job, wanted bool) (err error) {
 }
 
 // dropContainers removes, for "clean", the containers of finished jobs and
-// those of no job. stuck are the jobs whose container could not be removed,
-// whose files stay too. It says how many containers of older versions there
-// are: they are left alone. The lock is held.
-func (s Store) dropContainers(all []Job) (stuck map[string]bool, older int, err error) {
-	stuck = map[string]bool{}
+// those of no job. It takes the store's lock only to decide: removing may take
+// minutes. gone are the finished jobs whose containers are out of the way. It
+// says how many containers of older versions there are: they are left alone.
+func (s Store) dropContainers() (gone map[string]bool, err error) {
+	gone = map[string]bool{}
 	sup, found := s.supplier()
 	var d *docker
 	var list []container
@@ -710,36 +741,57 @@ func (s Store) dropContainers(all []Job) (stuck map[string]bool, older int, err 
 		d = s.docker(sup.Bin)
 		list, lerr = d.containers()
 	}
+
+	unlock, err := s.lock()
+	if err != nil {
+		return gone, err
+	}
+	all, err := s.List()
 	by := map[string]container{}
+	var orphans []container
+	older, unseen := 0, 0
 	for _, c := range list {
 		switch {
 		case !c.Ours:
 			older++
 		case s.orphaned(c.Name):
-			s.end(d, c)
-			err = errors.Join(err, d.removed(c.Name))
+			orphans = append(orphans, c)
 		default:
 			by[c.Name] = c
 		}
 	}
-	unseen := 0
+	var finished []Job // with a container to remove
 	for _, j := range all {
 		if j.Image == "" || j.State != stateEnded {
 			continue
 		}
-		c, there := by[j.Name]
-		switch {
+		switch _, there := by[j.Name]; {
 		case there:
-			if derr := s.discard(d, j, c); derr != nil {
-				stuck[j.Name], err = true, errors.Join(err, derr)
-			}
+			finished = append(finished, j)
 		case lerr != nil && !j.Tidied:
-			stuck[j.Name] = true
 			unseen++
+		default:
+			gone[j.Name] = true
+		}
+	}
+	unlock()
+
+	for _, c := range orphans {
+		s.end(d, c)
+		err = errors.Join(err, d.removed(c.Name))
+	}
+	for _, j := range finished {
+		if derr := s.discard(d, j, by[j.Name]); derr != nil {
+			err = errors.Join(err, derr)
+		} else {
+			gone[j.Name] = true
 		}
 	}
 	if unseen > 0 {
 		err = fmt.Errorf("the containers of %d job(s) could not be removed, so they stay: %w", unseen, lerr)
 	}
-	return stuck, older, err
+	if older > 0 && s.Err != nil {
+		fmt.Fprintf(s.Err, "%d container(s) of an older version were left alone\n", older)
+	}
+	return gone, err
 }

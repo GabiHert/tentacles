@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 		return
 	}
 	engineWait, tidyEvery = 2*time.Second, 200*time.Millisecond
+	lateWait = 5 * time.Second
 	if len(os.Args) > 2 {
 		switch s := testStore(os.Args[2]); os.Args[1] {
 		case "supervise":
@@ -101,6 +102,14 @@ func (m testMac) Processes() ([]Process, error) {
 	for i := range all {
 		if !under(all[i].Cwd, real) {
 			all[i].Footprint = 0
+		}
+	}
+	// Others a test makes up: a program and the MiB it takes, on each line.
+	more, _ := os.ReadFile(filepath.Join(m.dir, "processes"))
+	for n, line := range strings.Split(strings.TrimSpace(string(more)), "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			mib, _ := strconv.ParseInt(f[1], 10, 64)
+			all = append(all, Process{PID: 1<<30 + n, Path: f[0], Footprint: mib << 20})
 		}
 	}
 	return all, err

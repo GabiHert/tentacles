@@ -219,6 +219,17 @@ func (d *docker) inspect(name string) (ending, error) {
 	return e, nil
 }
 
+// state is inspect without the sizes, which are slow to add up.
+func (d *docker) state(name string) (ending, error) {
+	out, err := d.output(quick, "inspect", "--format",
+		`{{.State.Status}}|{{index .Config.Labels "`+queueLabel+`"}}`, name)
+	if err != nil {
+		return ending{}, err
+	}
+	status, label, _ := strings.Cut(out, "|")
+	return ending{State: status, Ours: label == d.mine}, nil
+}
+
 // logs writes what a container printed, from since when it is given. With
 // follow it returns when the container ends.
 func (d *docker) logs(ctx context.Context, name string, follow bool, since time.Time, out io.Writer) error {

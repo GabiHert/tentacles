@@ -49,11 +49,13 @@ type room struct {
 	// other container, such as a database, is taken as there to stay.
 	Others map[string]bool
 	Images map[string]bool // the images that are there already
-	// BoxTotal is all the memory of the containers' machine, and Outside what
-	// runs outside plain jobs: the machine among it.
-	BoxTotal, Outside int64
+	// BoxTotal is all the memory of the containers' machine, and Engine what
+	// that machine takes of the Mac now. A total of 0 is not known.
+	BoxTotal, Engine int64
 	// BoxDown says why no container can start now.
 	BoxDown string
+	// BoxAsking is that a question to its software is still under way.
+	BoxAsking bool
 }
 
 type plan struct {
@@ -160,7 +162,7 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 	// charged to the Mac beyond that.
 	grow := int64(math.MaxInt64)
 	if r.BoxTotal > 0 {
-		grow = max(0, r.BoxTotal-r.Outside)
+		grow = max(0, r.BoxTotal-r.Engine)
 	}
 	unused = min(unused, grow)
 	free, boxFree := r.Memory-plain.held-unused, box.memory-box.held
@@ -180,6 +182,8 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 			macNeed = min(need, max(0, grow-unused))
 		}
 		switch {
+		case isBox && r.BoxAsking:
+			continue // nothing new to say until its software answers
 		case holding != "":
 			j.Why = "room is held for " + holding + ", which has waited longer"
 		case isBox && r.BoxDown != "":
@@ -218,7 +222,9 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		fits := r.DiskFree >= diskFloor
 		if isBox {
 			// It has to fit the Mac's room too, or holding gains nothing.
-			fits = min(need, grow) <= r.Memory && (len(r.Others) == 0 && r.DiskFree+diskOfOurs > diskFloor ||
+			// Only an older version's container makes that a thing to ask: alone,
+			// a job may try.
+			fits = (len(r.Others) == 0 || min(need, grow) <= r.Memory) && (len(r.Others) == 0 && r.DiskFree+diskOfOurs > diskFloor ||
 				need <= box.memory-othersHold && needDisk <= r.DiskFree+diskOfOurs-diskFloor)
 		}
 		if holding == "" && fits && now.Sub(j.Queued) >= holdAfter {
@@ -238,7 +244,7 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 	})
 	// While the containers' software says nothing, their use is unknown: none
 	// is limited, paused or resumed on it.
-	silent := r.BoxDown != ""
+	silent := r.BoxDown != "" || r.BoxAsking
 	if !silent {
 		p.limits(active, holds, ours, r, box, plain.memory)
 	}

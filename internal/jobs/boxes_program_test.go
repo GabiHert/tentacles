@@ -98,6 +98,9 @@ func fakeDocker(dir string, args []string) {
 			fmt.Printf("%s\t%s\t%s\t%s\n", b.Name, b.Project, s, b.Ours)
 		}
 	case "stats":
+		if exists("slow-stats") { // longer than a tick waits
+			time.Sleep(4 * time.Second)
+		}
 		for _, b := range all() {
 			if s, _ := state(b); s != "exited" {
 				m, _ := strings.CutPrefix(b.Image, "mem:")
@@ -186,6 +189,9 @@ func fakeDocker(dir string, args []string) {
 		syscall.Kill(-b.Pid, syscall.SIGKILL)
 		os.WriteFile(path(name, ".exit"), []byte("137"), 0o644)
 	case "rm":
+		if exists("slow-rm") {
+			time.Sleep(3 * time.Second)
+		}
 		if exists("stuck") {
 			fail("device busy")
 		}
@@ -201,6 +207,12 @@ func fakeDocker(dir string, args []string) {
 	case "inspect":
 		b := load(name)
 		s, code := state(b)
+		if !strings.Contains(strings.Join(args, " "), "SizeRw") {
+			fmt.Printf("%s|%s\n", s, b.Ours)
+			return
+		} else if exists("no-size") {
+			fail("sizes take too long")
+		}
 		fmt.Printf("%s|%d|%t|1000|%s\n", s, code, exists("oom"), b.Ours)
 	case "logs":
 		b := load(name)

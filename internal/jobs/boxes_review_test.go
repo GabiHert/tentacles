@@ -229,7 +229,7 @@ func TestPromisesAreBoundedByWhatTheMachineCanGrow(t *testing.T) {
 	grown := func() room {
 		r := boxes(map[string]boxUse{"a": use(300)})
 		r.Memory, r.BoxMemory = 1900*mib, 3840*mib
-		r.BoxTotal, r.Outside = 4096*mib, 4200*mib
+		r.BoxTotal, r.Engine = 4096*mib, 4200*mib
 		return r
 	}
 	if p := decide([]*Job{boxRunning("a", 1200, 0), boxWaiting("b", 1200, 0)}, grown(), t0); names(p.Start) != "b" {
@@ -239,7 +239,7 @@ func TestPromisesAreBoundedByWhatTheMachineCanGrow(t *testing.T) {
 		t.Fatal("a plain job was too")
 	}
 	r := grown()
-	r.Outside = 3596 * mib // it can grow by 500 MiB more
+	r.Engine = 3596 * mib // it can grow by 500 MiB more
 	c := waiting("c", 1500, 0)
 	if p := decide([]*Job{boxRunning("a", 1200, 0), c}, r, t0); len(p.Start) != 0 || c.Why != "needs 1.6 GB of memory, 1.5 GB are free" {
 		t.Fatal(names(p.Start), c.Why)

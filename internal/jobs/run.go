@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -287,9 +288,14 @@ func (s Store) tick() (more bool, err error) {
 	}
 	// With nothing left to do, containers are looked over once more, and a job
 	// that arrives meanwhile is seen at the next tick.
+	// One whose container was being made when its supervisor died is waited
+	// for: it may yet appear.
+	late := slices.ContainsFunc(all, func(j Job) bool {
+		return j.Image != "" && j.Making && j.State == stateEnded && time.Since(j.Lost) < lateWait
+	})
 	if len(jobs) == 0 {
-		s.tidyBeside(all, false, true)
-		return s.engine.busy(), nil
+		s.tidyBeside(all, false, true, late)
+		return s.engine.busy() || late, nil
 	}
 	s.engine.mu.Lock()
 	s.engine.atRest = false
@@ -339,17 +345,22 @@ func (s Store) tick() (more bool, err error) {
 			err = errors.Join(err, s.note(j.Name, tree, r.Used[j.Name]))
 		}
 	}
+	// What the containers' software takes itself, if its app is known.
+	app := s.shared()
 	var outside int64
 	for _, p := range processes {
 		if !counted[p.PID] {
 			outside += p.Footprint
+			if app != "" && strings.HasPrefix(p.Path, app) {
+				r.Engine += p.Footprint
+			}
 		}
 	}
-	r.Memory, r.Outside = jobsMemory(m.Memory(), outside), outside
+	r.Memory = jobsMemory(m.Memory(), outside)
 	engine := s.look(jobs, &r)
 	p := decide(jobs, r, time.Now())
 	err = errors.Join(err, s.apply(p, jobs, free, engine))
-	s.tidyBeside(all, p.Reclaim, false)
+	s.tidyBeside(all, p.Reclaim, false, late)
 	return true, err
 }
 

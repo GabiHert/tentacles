@@ -114,6 +114,8 @@ type Store struct {
 	frozen map[string]time.Time
 	// seen are the jobs the dispatcher has looked at before.
 	seen map[string]bool
+	// looked is called by get between its two looks; only tests set it.
+	looked func()
 	// engine is what the dispatcher keeps of the container software.
 	engine *engineState
 }
@@ -266,7 +268,16 @@ func (s Store) change(name string, f func(*Job) error) error {
 func (s Store) get(name string) (Job, error) {
 	// Asked first: a supervisor writes how its job ended before it lets go.
 	alive, legacy := held(s.alivePath(name)), s.legacyRunning()
+	if s.looked != nil {
+		s.looked()
+	}
 	j, err := s.load(name)
+	// It may have started between the two looks: a file that says so with
+	// nobody at the lock is read once more, both of them.
+	if err == nil && !alive && (j.State == stateStarting || j.State == stateRunning) {
+		alive = held(s.alivePath(name))
+		j, err = s.load(name)
+	}
 	if err != nil {
 		return j, err
 	}
@@ -876,7 +887,9 @@ func (s Store) drop(j Job) error {
 // stays, with its results: kept says how many did. One that cannot be deleted
 // does not stop the others.
 func (s Store) Clean(projects bool) (kept int, err error) {
-	kept, idle, err := s.clean(projects)
+	gone, err := s.dropContainers()
+	kept, idle, cerr := s.clean(projects, gone)
+	err = errors.Join(err, cerr)
 	// Outside the lock, which other commands wait for: it may take minutes.
 	if sup, ok := s.supplier(); ok && idle { // an image on its way stays
 		if said, perr := s.docker(sup.Bin).prune(); perr == nil && said != "" && s.Err != nil {
@@ -886,8 +899,9 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 	return kept, err
 }
 
-// clean is Clean under the lock. idle is true when no job is starting.
-func (s Store) clean(projects bool) (kept int, idle bool, err error) {
+// clean is Clean under the lock. gone are the container jobs whose containers
+// are out of the way. idle is true when no job is starting.
+func (s Store) clean(projects bool, gone map[string]bool) (kept int, idle bool, err error) {
 	unlock, err := s.lock()
 	if err != nil {
 		return 0, false, err
@@ -897,8 +911,12 @@ func (s Store) clean(projects bool) (kept int, idle bool, err error) {
 	if err != nil {
 		return 0, false, err
 	}
-	// Containers first: a job whose container stays keeps its files.
-	stuck, older, failed := s.dropContainers(all)
+	// A job whose container stays, or was not looked at, keeps its files.
+	var failed error
+	stuck := map[string]bool{}
+	for _, j := range all {
+		stuck[j.Name] = j.Image != "" && j.State == stateEnded && !gone[j.Name]
+	}
 	busy := map[string]bool{}
 	starting := false
 	for _, j := range all {
@@ -920,9 +938,6 @@ func (s Store) clean(projects bool) (kept int, idle bool, err error) {
 		default:
 			failed = errors.Join(failed, s.drop(j))
 		}
-	}
-	if older > 0 && s.Err != nil {
-		fmt.Fprintf(s.Err, "%d container(s) of an older version were left alone\n", older)
 	}
 	unknown, err := s.sweep()
 	failed = errors.Join(failed, err)
