@@ -3,6 +3,7 @@
 Read README.md before changing anything. Everything in this repository is in English: code, messages, docs and commits.
 
 - The core only connects over SSH, protects the owner and runs jobs. It installs no software: that is what `internal/extensions` is for.
+- The core names no container product. It talks to a docker-compatible command that an installed extension prints from `containers()`.
 - The daemon protects whoever lent the Mac. It must not depend on `internal/remote`, extensions, the job queue or the network.
 - The job dispatcher asks the daemon before every start and resume, and runs from the installed command, whose path the daemon spares.
 - Nothing in the code may assume a specific Mac, user or address.

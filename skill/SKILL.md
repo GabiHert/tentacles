@@ -14,23 +14,24 @@ Each Mac on the list belongs to someone else. It works only while its lid is clo
 1. `tentacles macs`. Choose a Mac in `working`. If it is `stopped`, ask the user to close its lid and connect the charger. In `maintenance` the job runs, but tell the user that the watch is paused.
 2. In the project folder: `tentacles run -- sh -c "npm ci && npm test"`. It prints the job name and returns at once, with `waiting: why` when the job has to wait its turn. Add `--memory 3` before `--` if the job needs about 3 GB.
 3. `tentacles jobs` shows the state. `tentacles logs <job>` shows the output. `tentacles logs -f <job>` waits until the end, so run it in the background.
+   To run it in a container instead, add `--image <image>`, such as `tentacles run --image node:22 -- npm test`. The folder is `/app` there, and only what the job writes in it stays. `--keep` keeps the container until the jobs are cleaned. It needs an extension that runs containers; if there is none, the command says which to add.
 4. `tentacles pull <path>` brings a result back, such as `tentacles pull dist`, from the latest job's folder; `--job <job>` picks another. It overwrites local files of the same name.
 
 Good to know:
 
-- The job runs directly on macOS, in a copy of the folder. Keep its changes inside that folder. `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists are left out.
+- Without `--image`, the job runs directly on macOS, in a copy of the folder. Keep its changes inside that folder. `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists are left out.
 - A Mac runs as many jobs at once as fit and queues the rest, which start by themselves. Do not send a job again because it waits. It may have little memory and disk.
 - A second job of a project, or one that waits, works in its own copy of the files.
 - The state in `tentacles jobs` is `running`, `waiting: why`, `paused: why` (it goes on by itself), `succeeded`, `cancelled`, `failed (exit code N)`, `killed` or `interrupted`. `cancelled` means someone ran `tentacles cancel`. The last two usually mean that someone opened the lid or unplugged the Mac. The job does not restart on its own.
 - The other Mac may lack a tool the job needs, such as Node or Docker. `tentacles check` shows what was added to it and whether it works; see Extensions below.
-- A cut (lid opened or charger unplugged) also stops job software such as OrbStack, and nothing starts it again by itself. If a job then fails with container errors, such as `Cannot connect to the Docker daemon`, run `tentacles check`: it starts what is not running. Do it only while the Mac is in `working` or `maintenance`.
+- A cut (lid opened or charger unplugged) also stops job software such as OrbStack, and nothing starts it again by itself. If a job then fails with container errors, such as `Cannot connect to the Docker daemon` from a plain job (an `--image` job starts the software itself), run `tentacles check`: it starts what is not running. Do it only while the Mac is in `working` or `maintenance`.
 - `no answer` means the Mac is asleep, off the network, waiting for a password after a restart, or does not have tentacles installed. Tell the user instead of retrying.
 
 ## Extensions
 
 Extensions add software to a Mac. `tentacles extensions` lists them. If a job needs a tool that none adds, write one: `tentacles extensions new <name>` creates a file with two shell functions, `check` and `install`, for you to fill in. Show it to the user, then give them the command `tentacles extend <name>` to run in Terminal: it installs software on someone else's Mac and may ask for a password, so do not run it yourself.
 
-With the `orbstack` extension, jobs can use containers: `tentacles run -- docker run --rm -v .:/app -w /app node:22 npm test`.
+With the `orbstack` extension, jobs can run in containers: `tentacles run --image node:22 -- npm test`.
 
 ## Claude Code on the other Mac
 

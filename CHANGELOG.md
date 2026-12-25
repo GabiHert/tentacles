@@ -6,6 +6,7 @@ All notable changes to Tentacles. The format is [Keep a Changelog](https://keepa
 
 ### Added
 
+- `tentacles run --image` runs a job in a container, in the same line as the other jobs. It needs an extension that runs containers: run `tentacles extend orbstack` again on a Mac that already had it.
 - A Mac runs several jobs at once and queues the ones that do not fit, which start by themselves. `tentacles run --memory`, `tentacles pull --job`, and `jobs` says why one waits or is paused.
 - Tentacles.app, a menu bar app: see your borrowed Macs and their jobs, add a Mac, and install extensions without Terminal.
 - Connect Claude Desktop and Claude Code to your Macs from the app.

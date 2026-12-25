@@ -78,18 +78,28 @@ tentacles -m office jobs
 
 The copy leaves out `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists. A job killed by the lid does not restart on its own yet.
 
+### In a container
+
+`tentacles run --image node:22 -- npm test` runs the command in a container of that image. It needs an extension that runs containers, such as `orbstack`, and the image is pulled if the Mac does not have it.
+
+- The project folder is `/app`, and only what the job writes there stays. The rest goes with the container.
+- A job that succeeded loses its container once its output is saved. One that failed keeps it for 24 hours, or until the disk is wanted. `--keep` keeps it until `tentacles clean`.
+- Containers get no privileges and no Docker socket, only the job's folder. Each has a memory limit, without swap, and equal CPU weight.
+- After a cut the container software is down. The next container job that waits starts it, through the extension's `check`, at most once every 2 minutes and never while the Mac is stopped.
+
 ### Several jobs at once
 
-Each Mac runs as many jobs at once as fit, up to one per core. The others wait in line, and `tentacles jobs` says why; they start by themselves, also with nobody connected.
+Each Mac runs as many jobs at once as fit, up to one per core, plain and container jobs in the same line. The others wait in line, and `tentacles jobs` says why; they start by themselves, also with nobody connected.
 
 - **Memory:** the Mac keeps 2 GB or a fifth of its memory, whichever is more, and subtracts what the job user runs outside any job, such as OrbStack. A job needs what `tentacles run --memory 3` says, or what the same command took when it last succeeded, or else a first guess.
+- **Containers:** they share the memory of the container software's own machine, less a little for itself. A container job must fit there and in the Mac's memory, and what containers were promised and do not use yet is not given to plain jobs. A container near its limit is paused rather than killed, unless you gave the number with `--memory`.
 - **Running short:** macOS has no hard limit per job. When memory or disk runs short, the newest job is paused, and it goes on by itself. A job alone is never paused.
 - **Folders:** a second job of a project, or one that waits, works in its own copy of the files as you sent them. `tentacles pull` reads the latest job's folder, or the one of `--job`.
 - **Stopped:** while the lid is open or the charger is out, waiting jobs stay in line and go on once the Mac works again. After a restart of the Mac, they go on at your next command or when the app asks.
 
 A build daemon that several jobs share, such as Gradle's or Bazel's, belongs to the job that started it: its memory is counted there and it ends with that job, which the others then notice.
 
-What a job takes is measured over its whole process tree, and cancelling or pausing reaches it all. It does not reach a process that left the tree, its session and the job's folder before being seen and runs a program of macOS, nor what a job asks another program to run, such as a container or a simulator.
+What a job takes is measured over its whole process tree, and cancelling or pausing reaches it all. It does not reach a process that left the tree, its session and the job's folder before being seen and runs a program of macOS, nor what a job asks another program to run, such as a container or a simulator. For containers, use `--image`.
 
 A job's own copy takes no space until something in it changes, but the disk used by jobs, as the app shows it, counts it in full.
 
@@ -115,7 +125,7 @@ These come with tentacles:
 | `disk-limit` | a volume with a size limit for project copies, 20 GB by default. FileVault does not protect it, so keep secrets out |
 | `orbstack` | containers, with 4 GB of memory by default. Install `disk-limit` first to cap their disk too. Free for personal use only: see its [license](https://docs.orbstack.dev/licensing) |
 
-With `orbstack`, a job can use containers: `tentacles run -- docker run --rm -v .:/app -w /app node:22 npm test`.
+With `orbstack`, a job can run in a container: `tentacles run --image node:22 -- npm test`.
 
 ### Write your own
 
@@ -151,7 +161,15 @@ running() {
 
 It succeeds when the software is up. `tentacles report` runs it every few seconds, so it must be quick, must only look and must never start anything. All of them together get 2 seconds; one that does not answer in time is killed and reported as unsure, and the app keeps what it knew. When it fails on a Mac that takes jobs, the app shows the software as stopped, and `check` is what should start it.
 
-A Mac that got `orbstack` from an older version needs `tentacles extend orbstack` once more to get its `running()`.
+A fourth, `containers()`, is for software that runs containers. It prints the absolute path of a docker-compatible command and starts nothing; `run --image` uses that command. A line `# title: Name` says how the Mac names the software while a job waits for it.
+
+```bash
+containers() {
+	command -v docker
+}
+```
+
+A Mac that got `orbstack` from an older version needs `tentacles extend orbstack` once more to get its `running()` and `containers()`.
 
 `check` alone is useful too, to validate anything a job depends on. `tentacles check` runs the checks of everything installed on that Mac, and `orbstack`'s starts OrbStack if it is not running.
 
@@ -163,7 +181,7 @@ A Mac that got `orbstack` from an older version needs `tentacles extend orbstack
 | stopped | lid open or no charger | everything the job user runs is killed |
 | maintenance | `tentacles off`, for up to 1 hour | nothing is killed |
 
-A cut stops all of it, job software such as OrbStack included, and nothing starts it again by itself. When the Mac is back in `working`, container jobs fail until you run `tentacles check`, or check the extension in the app, which shows it as stopped.
+A cut stops all of it, job software such as OrbStack included, and nothing starts it again until it is needed. When the Mac is back in `working`, a waiting `--image` job starts it. A plain job that uses containers by itself fails until you run `tentacles check`, or check the extension in the app, which shows it as stopped.
 
 On the charger, sleep stays off even with the lid open. Otherwise the Mac would fall asleep as the lid closes. Without the charger, sleep goes back to normal in every mode.
 
