@@ -87,6 +87,13 @@ type Client struct {
 	// guess. Job picks whose folder Pull reads; empty means the latest.
 	Memory float64
 	Job    string
+	// Image makes a job started now a container job, and Keep keeps its
+	// container until "clean".
+	Image string
+	Keep  bool
+	// Wait makes Run wait until a container job's command starts, which may
+	// take a download, and fail when it cannot.
+	Wait bool
 	// Binary is the tentacles command to copy there and to answer ssh's
 	// password question; empty means the program that is running.
 	Binary string

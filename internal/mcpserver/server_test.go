@@ -114,6 +114,22 @@ func TestCheckMacSaysItStartsThings(t *testing.T) {
 	}
 }
 
+func TestRunJobWithAnImage(t *testing.T) {
+	t.Setenv("TENTACLES_HOME", t.TempDir())
+	cs := connect(t, `case "$last" in
+*"job reserve '--image=node:22' '--containers=orbstack'"*) echo '{"name":"a-1","folder":".tentacles/projects/a"}' ;;
+*"job queue '--keep' '--' 'a-1'"*) echo '{"name":"a-1","state":"running"}' ;;
+*) echo "unexpected $last" >&2; exit 1 ;;
+esac`)
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "rsync"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	s, bad := use(t, cs, "run_job", map[string]any{"project_dir": t.TempDir(), "command": []string{"make"}, "image": "node:22", "keep": true})
+	if bad || !strings.Contains(s, "a-1") || !strings.Contains(s, "only /app stays") {
+		t.Fatal(s, bad)
+	}
+}
+
 // A job that does not fit waits its turn, and the model is told why.
 func TestRunAndPullOfSeveralJobs(t *testing.T) {
 	t.Setenv("TENTACLES_HOME", t.TempDir())

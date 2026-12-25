@@ -40,6 +40,11 @@ type Job struct {
 	Queued   time.Time `json:"queued,omitzero"`
 	// OwnFolder is true when its results are in a copy of its own.
 	OwnFolder bool `json:"own_folder,omitempty"`
+	// Image is of a container job, and Keep keeps its container.
+	Image string `json:"image,omitempty"`
+	Keep  bool   `json:"keep,omitempty"`
+	// MemoryGB is what was asked for; 0 when the Mac guessed.
+	MemoryGB float64 `json:"memory_gb,omitempty"`
 }
 
 // Text is the command as the person typed it.

@@ -1,4 +1,5 @@
 # description: OrbStack, to run containers (MEMORY_GB=4). Free for personal use only
+# title: OrbStack
 
 app=/Applications/OrbStack.app
 config=$HOME/.orbstack/vmconfig.json
@@ -11,6 +12,11 @@ check() {
 	[ -d "$app" ] || return 1
 	"$app/Contents/MacOS/bin/orb" start >/dev/null 2>&1 || { echo 'OrbStack did not start' >&2; return 1; }
 	"$app/Contents/MacOS/xbin/docker" run --rm hello-world >/dev/null
+}
+
+# The command that runs containers, for "run --image". Only says where it is.
+containers() {
+	[ -x "$app/Contents/MacOS/xbin/docker" ] && echo "$app/Contents/MacOS/xbin/docker"
 }
 
 # Only asks, and starts nothing. 0 is running, 2 starting and 1 stopped.

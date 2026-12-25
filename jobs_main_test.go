@@ -159,3 +159,58 @@ func TestTooMuchMemoryIsRefusedAtReserve(t *testing.T) {
 		t.Fatal("a place was taken:\n" + out)
 	}
 }
+
+// container puts a fake extension and a fake docker on that Mac.
+func (b borrowed) container() {
+	b.t.Helper()
+	docker := filepath.Join(b.home, "docker")
+	extensions := filepath.Join(b.home, ".tentacles", "extensions")
+	os.MkdirAll(extensions, 0o700)
+	for path, text := range map[string]string{
+		docker: `#!/bin/sh
+case "$1" in
+info) echo '4294967296 4' ;;
+run) echo 0123456789ab ;;
+logs) echo from the container ;;
+inspect) echo 'exited 0 false 10' ;;
+esac
+`,
+		filepath.Join(extensions, "boxes.sh"): "containers() { echo '" + docker + "'; }\ncheck() { :; }\ninstall() { :; }\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+}
+
+func TestAContainerJobThroughTheCommand(t *testing.T) {
+	b := borrowedMac(t)
+	_, errOut, err := b.run("job", "reserve", "--image=alpine", "--containers=orbstack", "p")
+	if err == nil || !strings.Contains(errOut, "tentacles extend orbstack adds one") {
+		t.Fatal(err, errOut)
+	}
+	b.container()
+	var r report.Reservation
+	if err := json.Unmarshal([]byte(b.must("job", "reserve", "--image=alpine", "--containers=orbstack", "p")), &r); err != nil {
+		t.Fatal(r, err)
+	}
+	var q report.Queued
+	out := b.must("job", "queue", "--memory=0.5", "--keep", "--wait", "--", r.Name, "echo", "hi")
+	if err := json.Unmarshal([]byte(out), &q); err != nil || q.Name != r.Name {
+		t.Fatal(out, err)
+	}
+	b.until("it ends", func() bool { return strings.Contains(b.must("job", "list"), "succeeded") })
+	if list := b.must("job", "list"); !strings.Contains(list, "IMAGE") || !strings.Contains(list, "alpine") {
+		t.Error(list)
+	}
+	if got := b.must("job", "logs", r.Name); !strings.Contains(got, "from the container") {
+		t.Errorf("%q", got)
+	}
+	var rep report.Report
+	if err := json.Unmarshal([]byte(b.must("report")), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if j := rep.Jobs[0]; j.Image != "alpine" || !j.Keep || j.MemoryGB != 0.5 {
+		t.Fatalf("%+v", j)
+	}
+}

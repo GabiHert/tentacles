@@ -13,10 +13,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"tentacles/internal/extensions"
 	homedir "tentacles/internal/home"
 	"tentacles/internal/report"
 )
@@ -111,18 +113,21 @@ func (r Client) StartJob(ctx context.Context, cmd []string) (string, error) {
 
 // QueueJob is StartJob that also says whether the job runs or why it waits.
 func (r Client) QueueJob(ctx context.Context, cmd []string) (report.Queued, error) {
-	q, _, err := r.startJob(ctx, cmd)
+	q, _, err := r.startJob(ctx, cmd, false)
 	return q, err
 }
 
 // Run is StartJob for the command line.
 func (r Client) Run(ctx context.Context, cmd []string) error {
-	q, stderr, err := r.startJob(ctx, cmd)
+	q, stderr, err := r.startJob(ctx, cmd, r.Wait)
 	r.print(stderr)
 	if err == nil {
 		r.say(q.Name)
 		if q.Why != "" {
 			r.print("waiting: " + q.Why + "\n")
+		}
+		if r.Image != "" {
+			r.print("only /app stays: what the job writes elsewhere goes with its container\n")
 		}
 	}
 	return err
@@ -144,7 +149,33 @@ func checkFolder(folder string) error {
 	return nil
 }
 
-func (r Client) startJob(ctx context.Context, cmd []string) (q report.Queued, stderr string, err error) {
+// errNoImages is a Mac from before container jobs.
+func errNoImages() error {
+	e := failure(ErrTooOld, "")
+	e.text = "tentacles on that Mac is too old to run containers: update it, with tentacles deploy"
+	return e
+}
+
+// containerExtensions are the extensions there are that run containers, for
+// the Mac to say what is missing.
+func containerExtensions() (string, error) {
+	dir, err := extensions.Dir()
+	if err != nil {
+		return "", err
+	}
+	all, err := extensions.List(dir)
+	var names []string
+	for _, e := range all {
+		if e.Containers {
+			names = append(names, e.Name)
+		}
+	}
+	return strings.Join(names, ","), err
+}
+
+// startJob reserves a place, copies the project there and queues the job. wait
+// waits for a container job's command to start.
+func (r Client) startJob(ctx context.Context, cmd []string, wait bool) (q report.Queued, stderr string, err error) {
 	dir, err := r.projectDir()
 	if err != nil {
 		return q, "", err
@@ -160,7 +191,18 @@ func (r Client) startJob(ctx context.Context, cmd []string) (q report.Queued, st
 	if r.Memory > 0 {
 		memory = []string{fmt.Sprintf("--memory=%g", r.Memory)}
 	}
-	out, said, err := r.capture(ctx, job("reserve", append(memory, project)...))
+	var box []string
+	if r.Image != "" {
+		known, err := containerExtensions()
+		if err != nil {
+			return q, "", err
+		}
+		box = []string{"--image=" + r.Image, "--containers=" + known}
+	}
+	out, said, err := r.capture(ctx, job("reserve", slices.Concat(box, memory, []string{project})...))
+	if err != nil && r.Image != "" && (unknown(said, "reserve") || strings.Contains(said, "not defined: -image")) {
+		return q, "", errNoImages()
+	}
 	if err != nil && unknown(said, "reserve") {
 		return r.startOneAtATime(ctx, dir, project, cmd)
 	}
@@ -188,7 +230,14 @@ func (r Client) startJob(ctx context.Context, cmd []string) (q report.Queued, st
 		forget()
 		return q, warnings.String(), err
 	}
-	out, said, err = r.capture(ctx, job("queue", append(append(memory, "--", place.Name), cmd...)...))
+	flags := slices.Clone(memory)
+	if r.Image != "" && r.Keep {
+		flags = append(flags, "--keep")
+	}
+	if r.Image != "" && wait {
+		flags = append(flags, "--wait")
+	}
+	out, said, err = r.capture(ctx, job("queue", append(append(flags, "--", place.Name), cmd...)...))
 	warnings.WriteString(said)
 	if err != nil {
 		// Cut off, it may or may not have got in line: it is left as it is.

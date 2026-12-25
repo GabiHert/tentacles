@@ -1,7 +1,9 @@
 // Package extensions finds the scripts that add software to a borrowed Mac.
 //
 // An extension is a shell file with two functions: check, which succeeds when
-// the software works, and install. tentacles itself installs no software, so
+// the software works, and install. One that runs containers also has
+// containers, which prints the absolute path of a docker-compatible command and
+// starts nothing. tentacles itself installs no software, so
 // anything a job needs beyond macOS comes from one of these.
 package extensions
 
@@ -27,6 +29,7 @@ type Extension struct {
 	Description string
 	Script      string
 	Own         bool // from the user's folder, not built in
+	Containers  bool // it has containers()
 }
 
 var (
@@ -35,6 +38,7 @@ var (
 	description  = regexp.MustCompile(`(?m)^# description: *(.+)$`)
 	hasCheck     = regexp.MustCompile(`(?m)^check\(\)`)
 	hasInstall   = regexp.MustCompile(`(?m)^install\(\)`)
+	hasBoxes     = regexp.MustCompile(`(?m)^containers\(\)`)
 )
 
 const template = `# description: What this adds
@@ -95,7 +99,7 @@ func List(dir string) ([]Extension, error) {
 }
 
 func parse(name, script string) (Extension, error) {
-	e := Extension{Name: name, Script: script}
+	e := Extension{Name: name, Script: script, Containers: hasBoxes.MatchString(script)}
 	if !validName.MatchString(name) {
 		return e, fmt.Errorf("extension %q: use lowercase letters, digits and - in the file name", name)
 	}

@@ -33,6 +33,8 @@ type runInput struct {
 	ProjectDir string   `json:"project_dir" jsonschema:"absolute path of the local project folder to copy"`
 	Command    []string `json:"command" jsonschema:"command and arguments, run in the project folder without a shell; for shell syntax use [\"sh\",\"-c\",\"...\"]"`
 	MemoryGB   float64  `json:"memory_gb,omitempty" jsonschema:"how much memory the job needs, in GB; leave out to let the Mac learn it"`
+	Image      string   `json:"image,omitempty" jsonschema:"container image to run the command in, such as node:22; leave out to run directly on macOS. The Mac needs an extension that runs containers"`
+	Keep       bool     `json:"keep,omitempty" jsonschema:"keep the container after the job ends, until a person cleans the jobs; only with image"`
 }
 
 type logsInput struct {
@@ -82,19 +84,20 @@ func New(version string, load Loader) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "run_job", Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &yes},
-		Description: "Copy a local project folder to a Mac and start a command there, directly on macOS and not in a container. Returns the job name at once, and \"waiting: why\" when it has to wait its turn; follow it with list_jobs and job_logs. Git data, .env files, node_modules and ignored files are not copied. A second job of a project, or one that waits, works in its own copy of the folder. Only change files inside the project folder unless the user asks otherwise."},
+		Description: "Copy a local project folder to a Mac and start a command there: directly on macOS, or with image in a container, where the folder is /app and only what is written there stays. Returns the job name at once, and \"waiting: why\" when it has to wait its turn; follow it with list_jobs and job_logs. Git data, .env files, node_modules and ignored files are not copied. A second job of a project, or one that waits, works in its own copy of the folder. Only change files inside the project folder unless the user asks otherwise."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in runInput) (*mcp.CallToolResult, any, error) {
 			if len(in.Command) == 0 {
 				return nil, nil, errors.New("command is required")
 			}
 			return call(load, in.Mac, in.ProjectDir, func(r remote.Client) error {
 				r.Memory = max(in.MemoryGB, 0)
+				r.Image, r.Keep = in.Image, in.Keep
 				return r.Run(ctx, in.Command)
 			})
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "list_jobs", Annotations: readOnly,
-		Description: "List jobs and their state. killed or interrupted usually means that someone opened the lid or unplugged the Mac. That also stops job software such as OrbStack: if a job then fails with container errors, check_mac starts it again."},
+		Description: "List jobs and their state. killed or interrupted usually means that someone opened the lid or unplugged the Mac. That also stops the software that runs containers: if a job then fails with container errors, check_mac starts it again."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Mac) (*mcp.CallToolResult, any, error) {
 			return call(load, in, "", func(r remote.Client) error { return r.Jobs(ctx) })
 		})
@@ -125,7 +128,7 @@ func New(version string, load Loader) *mcp.Server {
 
 	// Not read-only: a check may start what it checks, and pull a test image.
 	mcp.AddTool(s, &mcp.Tool{Name: "check_mac", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &yes},
-		Description: "Check that the software added to a Mac works. It also starts job software that is not running, such as OrbStack after a cut stopped it. Prints nothing if none was added. If something is missing, tell the user: only they can install it, with tentacles extend."},
+		Description: "Check that the software added to a Mac works. It also starts job software that is not running, such as a container engine after a cut stopped it. Prints nothing if none was added. If something is missing, tell the user: only they can install it, with tentacles extend."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Mac) (*mcp.CallToolResult, any, error) {
 			return call(load, in, "", func(r remote.Client) error { return r.Check(ctx) })
 		})

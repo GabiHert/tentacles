@@ -58,8 +58,9 @@ Extensions, to add software to a Mac:
   check                          check that the installed ones work, starting what is not running
 
 Jobs:
-  run [--memory GB] -- <command> copy the current folder and run the command there,
-                                 now if it fits or when its turn comes
+  run [--image <image>] [--memory GB] [--keep] -- <command>
+                                 copy the current folder and run the command there, now if
+                                 it fits or when its turn comes; with --image, in a container
   jobs                           list the jobs
   logs [-f] [job]                show the output (the latest job's if not named)
   cancel <job>                   kill a job, or take it out of the line
@@ -372,13 +373,15 @@ func runJob(args []string) error {
 	case "queue":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		memory := fs.Float64("memory", 0, "GB")
+		keep := fs.Bool("keep", false, "keep the container until clean")
+		wait := fs.Bool("wait", false, "wait until a container job starts")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
 		if fs.NArg() < 2 {
 			return errors.New("missing name or command")
 		}
-		j, err := s.Queue(fs.Arg(0), fs.Args()[1:], int64(*memory*1e9))
+		j, err := s.Queue(fs.Arg(0), fs.Args()[1:], int64(*memory*1e9), jobs.Options{Keep: *keep, Wait: *wait})
 		if err != nil {
 			return err
 		}
@@ -420,6 +423,8 @@ func runJob(args []string) error {
 		// The memory is checked here, before anything is copied.
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		memory := fs.Float64("memory", 0, "GB")
+		image := fs.String("image", "", "run in a container of this image")
+		containers := fs.String("containers", "", "the extensions that could run it")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -429,7 +434,12 @@ func runJob(args []string) error {
 		if err := allowed(); err != nil {
 			return err
 		}
-		j, err := s.Reserve(fs.Arg(0))
+		var j jobs.Job
+		if *image == "" {
+			j, err = s.Reserve(fs.Arg(0))
+		} else {
+			j, err = s.ReserveImage(fs.Arg(0), *image, strings.FieldsFunc(*containers, func(r rune) bool { return r == ',' }))
+		}
 		if err != nil {
 			return err
 		}
@@ -564,13 +574,15 @@ func runRemote(ctx context.Context, r remote.Client, cmd string, args []string) 
 	case "run":
 		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 		memory := fs.Float64("memory", 0, "GB the job needs")
+		image := fs.String("image", "", "run in a container of this image")
+		keep := fs.Bool("keep", false, "keep the container until clean")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		if fs.NArg() == 0 || *memory < 0 {
-			return errors.New("usage: tentacles run [--memory GB] -- npm test")
+		if fs.NArg() == 0 || *memory < 0 || *keep && *image == "" {
+			return errors.New("usage: tentacles run [--image <image> [--keep]] [--memory GB] -- npm test")
 		}
-		r.Memory = *memory
+		r.Memory, r.Image, r.Keep, r.Wait = *memory, *image, *keep, true
 		return r.Run(ctx, fs.Args())
 	case "extend":
 		return extend(ctx, r, args)

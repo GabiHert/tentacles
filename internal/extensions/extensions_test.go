@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -108,5 +109,43 @@ func TestOrbStackRunningOnlyAsks(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(calls); string(b) != "status\nstatus\nstatus\nstatus\n" {
 		t.Errorf("orb was run with %q", b)
+	}
+}
+
+// Which built-ins run containers is read from them, and asking for the command
+// starts nothing.
+func TestTheExtensionThatRunsContainers(t *testing.T) {
+	all, err := List(filepath.Join(t.TempDir(), "missing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range all {
+		if e.Containers != (e.Name == "orbstack") {
+			t.Error(e.Name, e.Containers)
+		}
+		if e.Name != "orbstack" {
+			continue
+		}
+		app := t.TempDir()
+		ask := func() (string, error) {
+			out, err := exec.Command("/bin/sh", "-c", e.Script+"\napp=\"$0\"; containers", app).Output()
+			return string(out), err
+		}
+		if out, _ := ask(); out != "" {
+			t.Errorf("named a command that is not there: %q", out)
+		}
+		docker := filepath.Join(app, "Contents", "MacOS", "xbin", "docker")
+		os.MkdirAll(filepath.Dir(docker), 0o700)
+		// Running it would leave a mark: asking must not.
+		os.WriteFile(docker, []byte("#!/bin/sh\ntouch \"$0.ran\"\n"), 0o700)
+		if out, err := ask(); err != nil || out != docker+"\n" {
+			t.Errorf("%q %v", out, err)
+		}
+		if _, err := os.Stat(docker + ".ran"); err == nil {
+			t.Error("asking ran it")
+		}
+		if !strings.Contains(e.Script, "\n# title: OrbStack\n") {
+			t.Error("no title for the Mac to name it by")
+		}
 	}
 }

@@ -87,7 +87,7 @@ func QueuedAs(j jobs.Job) report.Queued {
 // stops are oldest first, and known is false when the daemon did not give them.
 func describe(j jobs.Job, stops []report.Stop, known bool) report.Job {
 	out := report.Job{Name: j.Name, Project: j.Project, Command: j.Command, State: j.Result, Started: j.Started, Ended: j.Ended,
-		Why: j.Why, Queued: j.Queued, OwnFolder: j.Copy}
+		Why: j.Why, Queued: j.Queued, OwnFolder: j.Copy, Image: j.Image, Keep: j.Keep, MemoryGB: float64(j.Asked) / 1e9}
 	// Only the last stops are kept. For a job older than them, what stopped it
 	// is unknown, and must not be guessed from a newer one.
 	forgotten := func(t time.Time) bool {
