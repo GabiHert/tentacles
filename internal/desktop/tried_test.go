@@ -94,3 +94,18 @@ func TestAReleaseNeverHandedOverIsTriedAgain(t *testing.T) {
 	r.start()
 	r.handed()
 }
+
+// Once a release has run, going back to an older app by hand is no failed
+// update.
+func TestAReleaseThatRanIsForgotten(t *testing.T) {
+	r := newRig(t)
+	r.show(true)
+	config := filepath.Join(r.home, ".config", "tentacles")
+	if err := os.WriteFile(filepath.Join(config, "app.json"), []byte(`{"version": "0.5.0", "tried": "0.5.1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.start(func(d *Deps) { d.Version = "0.5.1" }).Close()
+	r.update = &fakeUpdater{next: release}
+	r.start()
+	r.wait("a release", func(s State) bool { return s.App.Update.State == "new" })
+}

@@ -1,4 +1,3 @@
-# Build steps adapted from Hadron's Makefile.
 export PATH := $(HOME)/.gvm/pkgsets/go1.26.5/global/bin:$(HOME)/.gvm/gos/go1.26.5/bin:$(HOME)/.nvm/versions/node/v24.16.0/bin:$(PATH)
 .PHONY: build demo frontend test test-go test-fe e2e release
 
