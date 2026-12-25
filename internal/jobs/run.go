@@ -285,9 +285,15 @@ func (s Store) tick() (more bool, err error) {
 			jobs = append(jobs, &j)
 		}
 	}
+	// With nothing left to do, containers are looked over once more, and a job
+	// that arrives meanwhile is seen at the next tick.
 	if len(jobs) == 0 {
-		return false, s.tidy(nil, all, false)
+		s.tidyBeside(all, false, true)
+		return s.engine.busy(), nil
 	}
+	s.engine.mu.Lock()
+	s.engine.atRest = false
+	s.engine.mu.Unlock()
 	m := s.machine()
 	// With the lid open nothing starts or resumes.
 	if !m.MayRun() {
@@ -302,7 +308,7 @@ func (s Store) tick() (more bool, err error) {
 	if err != nil {
 		return true, err
 	}
-	free, err := m.DiskFree(s.Dir)
+	free, err := s.diskFree(m)
 	if err != nil {
 		return true, err
 	}
@@ -314,7 +320,7 @@ func (s Store) tick() (more bool, err error) {
 		}
 		var tree []Member
 		stray := false
-		for pid, p := range members(*j, s.resolved(*j), processes) {
+		for pid, p := range members(*j, s.resolved(*j), s.shared(), processes) {
 			counted[pid] = true
 			r.Used[j.Name] += p.Footprint
 			tree = append(tree, Member{pid, p.Start})
@@ -339,15 +345,25 @@ func (s Store) tick() (more bool, err error) {
 			outside += p.Footprint
 		}
 	}
-	r.Memory = jobsMemory(m.Memory(), outside)
-	engine, answers := s.look(jobs, &r)
+	r.Memory, r.Outside = jobsMemory(m.Memory(), outside), outside
+	engine := s.look(jobs, &r)
 	p := decide(jobs, r, time.Now())
 	err = errors.Join(err, s.apply(p, jobs, free, engine))
-	// Nothing is tidied while the software does not answer.
-	if answers || engine == nil {
-		err = errors.Join(err, s.tidy(engine, all, p.Reclaim))
-	}
+	s.tidyBeside(all, p.Reclaim, false)
 	return true, err
+}
+
+// diskFree is the smaller room of the two places jobs write to: the projects
+// may be a link to another volume.
+func (s Store) diskFree(m Machine) (int64, error) {
+	free, err := m.DiskFree(s.Dir)
+	if err != nil {
+		return 0, err
+	}
+	if projects, err := m.DiskFree(filepath.Join(s.Dir, "projects")); err == nil {
+		free = min(free, projects)
+	}
+	return free, nil
 }
 
 // note remembers the processes of a job and the most it took.

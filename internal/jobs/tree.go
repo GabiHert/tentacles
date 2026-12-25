@@ -36,16 +36,15 @@ type Member struct {
 // jobVariable names the job in the environment of its processes.
 const jobVariable = "TENTACLES_JOB"
 
-// shared are services that a job may start and others then use.
-const shared = "/Applications/OrbStack.app/"
-
 func under(path, folder string) bool {
 	return folder != "" && (path == folder || strings.HasPrefix(path, folder+"/"))
 }
 
 // members picks the job's processes out of all, by pid. folder is the job's,
-// with its links resolved.
-func members(j Job, folder string, all []Process) map[int]Process {
+// with its links resolved. shared is the folder of services that a job may
+// start and others then use, or empty.
+func members(j Job, folder, shared string, all []Process) map[int]Process {
+	isShared := func(path string) bool { return shared != "" && strings.HasPrefix(path, shared) }
 	seen := map[Member]bool{}
 	for _, m := range j.Tree {
 		seen[m] = true
@@ -73,7 +72,7 @@ func members(j Job, folder string, all []Process) map[int]Process {
 		mine := root && (p.PID == j.PID || p.SID == j.PID && p.Start >= j.PIDStart) || inGroup ||
 			seen[Member{p.PID, p.Start}] || j.State != "" && p.Job == j.Name ||
 			p.PPID == 1 && since != 0 && p.Start >= since && under(p.Cwd, folder)
-		if mine && (inGroup || !strings.HasPrefix(p.Path, shared)) {
+		if mine && (inGroup || !isShared(p.Path)) {
 			found[p.PID] = p
 		}
 	}
@@ -83,7 +82,7 @@ func members(j Job, folder string, all []Process) map[int]Process {
 			if _, ok := found[p.PID]; ok || p.PID == self {
 				continue
 			}
-			if _, ok := found[p.PPID]; ok && !strings.HasPrefix(p.Path, shared) {
+			if _, ok := found[p.PPID]; ok && !isShared(p.Path) {
 				found[p.PID], grown = p, true
 			}
 		}
@@ -101,7 +100,7 @@ func (s Store) tree(name string) map[int]Process {
 	if err != nil {
 		return nil
 	}
-	return members(j, s.resolved(j), all)
+	return members(j, s.resolved(j), s.shared(), all)
 }
 
 // signal sends sig to every process of the job.

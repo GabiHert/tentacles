@@ -173,9 +173,9 @@ func (b borrowed) container() {
 		docker: `#!/bin/sh
 case "$1" in
 info) echo '4294967296 4' ;;
-run) echo 0123456789ab ;;
+run) for a; do case "$a" in tentacles.queue=*) echo "${a#*=}" >"$0.label" ;; esac; done; echo 0123456789ab ;;
 logs) echo from the container ;;
-inspect) echo 'exited 0 false 10' ;;
+inspect) echo "exited|0|false|10|$(cat "$0.label")" ;;
 esac
 `,
 		filepath.Join(extensions, "boxes.sh"): "containers() { echo '" + docker + "'; }\ncheck() { :; }\ninstall() { :; }\n",

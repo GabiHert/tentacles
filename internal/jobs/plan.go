@@ -5,6 +5,7 @@ package jobs
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -48,6 +49,9 @@ type room struct {
 	// other container, such as a database, is taken as there to stay.
 	Others map[string]bool
 	Images map[string]bool // the images that are there already
+	// BoxTotal is all the memory of the containers' machine, and Outside what
+	// runs outside plain jobs: the machine among it.
+	BoxTotal, Outside int64
 	// BoxDown says why no container can start now.
 	BoxDown string
 }
@@ -152,6 +156,13 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		return cmp.Or(a.Queued.Compare(b.Queued), cmp.Compare(a.Name, b.Name))
 	})
 	running := plain.running + box.running
+	// The containers' machine can only still grow to its total: no promise is
+	// charged to the Mac beyond that.
+	grow := int64(math.MaxInt64)
+	if r.BoxTotal > 0 {
+		grow = max(0, r.BoxTotal-r.Outside)
+	}
+	unused = min(unused, grow)
 	free, boxFree := r.Memory-plain.held-unused, box.memory-box.held
 	disk := r.DiskFree - diskFloor - diskToCome
 	p.Reclaim = r.DiskFree < diskFloor
@@ -160,11 +171,13 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		isBox := j.Image != ""
 		need := min(j.NeedMemory, r.Memory)
 		var needDisk int64
+		macNeed := need // what it may still take from the Mac
 		if isBox {
 			need = min(j.NeedMemory, box.memory)
 			if needDisk = j.NeedDisk; !r.Images[j.Image] {
 				needDisk += firstImage
 			}
+			macNeed = min(need, max(0, grow-unused))
 		}
 		switch {
 		case holding != "":
@@ -179,7 +192,7 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		case running >= r.CPUs || isBox && r.BoxCPUs > 0 && box.running >= r.BoxCPUs:
 			j.Why = fmt.Sprintf("%d jobs already run, one per core", running)
 		// Alone, it may try: what it needs is only an estimate.
-		case need > free && running > 0:
+		case macNeed > free && running > 0:
 			j.Why = fmt.Sprintf("needs %s of memory, %s are free", gigabytes(need), gigabytes(max(0, free)))
 		case isBox && need > boxFree && box.running > 0:
 			j.Why = fmt.Sprintf("needs %s of memory for containers, %s are free", gigabytes(need), gigabytes(max(0, boxFree)))
@@ -191,8 +204,9 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		default:
 			j.Why = ""
 			p.Start = append(p.Start, j)
-			running, free = running+1, free-need
+			running, free = running+1, free-macNeed
 			if isBox {
+				unused += macNeed
 				p.Reclaim = p.Reclaim || needDisk > disk
 				holds[j.Name] = need
 				box.held, box.running = box.held+need, box.running+1
@@ -203,8 +217,9 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		// Holding only helps if it could fit once our own jobs are over.
 		fits := r.DiskFree >= diskFloor
 		if isBox {
-			fits = len(r.Others) == 0 && r.DiskFree+diskOfOurs > diskFloor ||
-				need <= box.memory-othersHold && needDisk <= r.DiskFree+diskOfOurs-diskFloor
+			// It has to fit the Mac's room too, or holding gains nothing.
+			fits = min(need, grow) <= r.Memory && (len(r.Others) == 0 && r.DiskFree+diskOfOurs > diskFloor ||
+				need <= box.memory-othersHold && needDisk <= r.DiskFree+diskOfOurs-diskFloor)
 		}
 		if holding == "" && fits && now.Sub(j.Queued) >= holdAfter {
 			holding = j.Name
@@ -221,7 +236,12 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		}
 		return a.Started.Compare(b.Started)
 	})
-	p.limits(active, holds, ours, r, box, plain.memory)
+	// While the containers' software says nothing, their use is unknown: none
+	// is limited, paused or resumed on it.
+	silent := r.BoxDown != ""
+	if !silent {
+		p.limits(active, holds, ours, r, box, plain.memory)
+	}
 
 	short := r.DiskFree < diskShort
 	awake := plain.awake + box.awake
@@ -229,7 +249,7 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 	// A container about to reach its limit would be killed there. It is paused
 	// instead, until others end and its limit rises. The oldest goes on.
 	for i, j := range slices.Backward(active) {
-		if j.Image == "" || i == oldestBox || j.State != stateRunning || j.Paused || box.awake < 2 {
+		if silent || j.Image == "" || i == oldestBox || j.State != stateRunning || j.Paused || box.awake < 2 {
 			continue
 		}
 		if use := r.Box[j.Name].Memory; use > j.Asked && use > p.limit(j)/100*nearLimit {
@@ -255,11 +275,11 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		return plain
 	}
 	for _, j := range slices.Backward(active) {
-		if j.Paused || j.legacy || j.Cancelling {
+		if j.Paused || j.legacy || j.Cancelling || silent && j.Image != "" {
 			continue
 		}
 		// An image on its way is not there to be waited for.
-		if _, there := r.Box[j.Name]; j.Image != "" && j.State == stateStarting && !there {
+		if _, there := r.Box[j.Name]; j.Image != "" && (j.State == stateStarting || j.Making) && !there {
 			continue
 		}
 		// What the newest is paused for: a disk or a Mac that is short, or its
@@ -279,18 +299,19 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 	}
 
 	for _, j := range active { // the oldest first
-		if !j.Paused {
+		if !j.Paused || silent && j.Image != "" {
 			continue
 		}
 		k := of(j)
 		roomy := !r.Pressed && !k.full() && k.used < k.memory/100*85 && r.DiskFree > diskFloor
-		patient := !r.Pressed && !k.full() && !short && now.Sub(j.PausedAt) > longPause
+		margin := r.DiskFree >= diskFloor // under it nothing goes on for disk
+		patient := !r.Pressed && !k.full() && margin && now.Sub(j.PausedAt) > longPause
 		if j.Image != "" {
 			use, limit := r.Box[j.Name].Memory, p.limit(j)
 			roomy = roomy && use < limit/100*75
 			patient = patient && use <= limit/100*nearLimit
 		}
-		if roomy || patient || awake == 0 || k.awake == 0 && !short && !r.Pressed {
+		if roomy || patient || awake == 0 || k.awake == 0 && margin && !r.Pressed {
 			p.Resume = j
 			break
 		}
@@ -323,7 +344,8 @@ func (p *plan) limits(active []*Job, holds map[string]int64, ours map[string]*Jo
 		if j == nil {
 			j = starting[name]
 		}
-		if j == nil || j.State == stateStarting {
+		// One whose use is missing from the answer is left as it is.
+		if j == nil || j.State == stateStarting || j.State == stateRunning && r.Box[name].Memory == 0 {
 			continue
 		}
 		// It does not depend on its own use, or it would grow along with it.

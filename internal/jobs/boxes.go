@@ -6,6 +6,7 @@ package jobs
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,8 +15,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -28,11 +31,26 @@ var titleLine = regexp.MustCompile(`(?m)^# title: *(.+)$`)
 
 func (s Store) extensionsDir() string { return filepath.Join(s.Dir, "extensions") }
 
-// shell runs one function of an installed extension, as installing did.
+// label is this store's value of queueLabel.
+func (s Store) label() string {
+	dir, err := filepath.EvalSymlinks(s.Dir)
+	if err != nil {
+		dir = filepath.Clean(s.Dir)
+	}
+	sum := sha256.Sum256([]byte(dir))
+	return fmt.Sprintf("%x", sum[:6])
+}
+
+func (s Store) docker(bin string) *docker { return &docker{bin: bin, mine: s.label()} }
+
+// shell runs one function of an installed extension, as installing did. When
+// its time is up, everything it started goes with it.
 func (s Store) shell(ctx context.Context, name, script string) ([]byte, error) {
 	c := exec.CommandContext(ctx, "/bin/sh", "-c",
 		`PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; . "./$0.sh"; `+script, name)
 	c.Dir, c.WaitDelay = s.extensionsDir(), 5*time.Second
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
 	return c.Output()
 }
 
@@ -53,9 +71,44 @@ func (s Store) supplier() (supplier, bool) {
 		if err != nil || !filepath.IsAbs(bin) || strings.ContainsAny(bin, "\n\r") {
 			continue
 		}
+		if fi, err := os.Stat(bin); err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
+			continue
+		}
 		return supplier{Name: name, Title: title(name, string(text)), Bin: bin}, true
 	}
 	return supplier{}, false
+}
+
+var sharedApps struct {
+	sync.Mutex
+	of map[string]string // by store
+}
+
+// shared is the folder of the services that a job may start and others then
+// use: the app the container command is in. It is looked up once.
+func (s Store) shared() string {
+	sharedApps.Lock()
+	defer sharedApps.Unlock()
+	app, known := sharedApps.of[s.Dir]
+	if known {
+		return app
+	}
+	if sup, ok := s.supplier(); ok {
+		if real, err := filepath.EvalSymlinks(sup.Bin); err == nil {
+			if i := strings.Index(real, ".app/"); i >= 0 {
+				app = real[:i+len(".app/")]
+			}
+		}
+	} else {
+		// A Mac whose extension has no containers() yet. This goes away once
+		// every Mac has been extended again.
+		app = "/Applications/OrbStack.app/"
+	}
+	if sharedApps.of == nil {
+		sharedApps.of = map[string]string{}
+	}
+	sharedApps.of[s.Dir] = app
+	return app
 }
 
 func title(name, script string) string {
@@ -70,9 +123,27 @@ func (s Store) titleOf(name string) string {
 	return title(name, string(text))
 }
 
+// checkLimit is how long a check may take.
+var checkLimit = 2 * time.Minute
+
+// mayCheck says whether the software may be started now, and counts it as
+// tried: at most once in checkEvery, for the dispatcher and reserve together.
+func (s Store) mayCheck() bool {
+	unlock, err := s.lock()
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	path := filepath.Join(s.Dir, "engine-checked")
+	if fi, err := os.Stat(path); err == nil && time.Since(fi.ModTime()) < checkEvery {
+		return false
+	}
+	return os.WriteFile(path, nil, 0o600) == nil
+}
+
 // startEngine runs the extension's check, which starts its software.
 func (s Store) startEngine(name string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), checkLimit)
 	defer cancel()
 	_, err := s.shell(ctx, name, "check >/dev/null 2>&1")
 	return err
@@ -102,7 +173,7 @@ func usable(machine, mac int64) int64 {
 // ReserveImage is Reserve for a container job. It fails before anything is
 // copied when no installed extension runs containers; known are the ones that
 // could, for the message.
-func (s Store) ReserveImage(project, image string, known []string) (Job, error) {
+func (s Store) ReserveImage(project, image string, memory int64, known []string) (Job, error) {
 	if image == "" || strings.HasPrefix(image, "-") || strings.ContainsAny(image, " \t\r\n") {
 		return Job{}, errors.New("invalid image name")
 	}
@@ -110,9 +181,9 @@ func (s Store) ReserveImage(project, image string, known []string) (Job, error) 
 	if !ok {
 		return Job{}, s.noContainers(known)
 	}
-	d := &docker{bin: sup.Bin}
+	d := s.docker(sup.Bin)
 	all, err := d.containers()
-	if err != nil && s.machine().MayRun() { // it may only be off
+	if err != nil && s.machine().MayRun() && s.mayCheck() { // it may only be off
 		if serr := s.startEngine(sup.Name); serr == nil {
 			all, err = d.containers()
 		}
@@ -125,6 +196,12 @@ func (s Store) ReserveImage(project, image string, known []string) (Job, error) 
 			busy["projects/"+c.Project] = true
 		}
 	}
+	// What containers cannot hold is refused before anything is copied.
+	if memory > 0 {
+		if err := checkMemory(memory, s.boxRoom(Job{Engine: sup.Bin})); err != nil {
+			return Job{}, err
+		}
+	}
 	return s.reserve(project, names, busy, func(j *Job) {
 		j.Image, j.Engine, j.Extension = image, sup.Bin, sup.Name
 	})
@@ -134,7 +211,7 @@ func (s Store) ReserveImage(project, image string, known []string) (Job, error) 
 // leaves the Mac's own figure.
 func (s Store) boxRoom(j Job) int64 {
 	total := s.machine().Memory()
-	memory, _, err := (&docker{bin: j.Engine}).machine()
+	memory, _, err := s.docker(j.Engine).machine()
 	if err != nil {
 		return jobsMemory(total, 0)
 	}
@@ -146,7 +223,7 @@ const pullingWhy = "downloading the image"
 // runContainer is the supervisor of a container job, from the point where the
 // guard allowed it. Its output is the job's.
 func (s Store) runContainer(j Job) error {
-	d := &docker{bin: j.Engine}
+	d := s.docker(j.Engine)
 	if !d.hasImage(j.Image) {
 		if err := s.change(j.Name, func(x *Job) error { x.Why = pullingWhy; return nil }); err != nil {
 			return err
@@ -171,7 +248,7 @@ func (s Store) runContainer(j Job) error {
 			x.State, x.Started, x.Why = stateWaiting, time.Time{}, stoppedWhy
 		default:
 			// Said before it starts: from here on it is never run again.
-			x.State, x.Started, x.Why = stateRunning, time.Now(), ""
+			x.State, x.Started, x.Why, x.Making = stateRunning, time.Now(), "", true
 		}
 		j = *x
 		return nil
@@ -179,18 +256,25 @@ func (s Store) runContainer(j Job) error {
 	if err != nil || j.State != stateRunning {
 		return err
 	}
-	if err := d.start(j, s.Path(j)); err != nil {
+	err = d.start(j, s.Path(j))
+	if cerr := s.change(j.Name, func(x *Job) error { x.Making = false; return nil }); cerr != nil {
+		log.Printf("jobs: %v", cerr)
+	}
+	if err != nil {
+		// The name may be another's: only a container of ours is followed.
 		e, ierr := d.inspect(j.Name)
-		if ierr != nil || e.State == "created" {
+		if ierr != nil || !e.Ours || e.State == "created" {
 			if !s.machine().MayRun() {
-				return s.containerEnded(d, j, nil) // cut as it started
+				return s.containerEnded(d, j, nil, false) // cut as it started
 			}
-			_ = d.remove(j.Name) // one that was made and never ran is of no use
+			if ierr == nil && e.Ours {
+				_ = d.remove(j.Name) // made and never ran: of no use
+			}
 			return s.didNotStart(j.Name, err)
 		}
 	}
 	if s.cancelled(j.Name) { // asked while there was nothing to kill yet
-		_ = d.kill(j.Name)
+		cancelContainer(s, j)
 	}
 	return s.watch(d, j)
 }
@@ -234,34 +318,42 @@ var engineWait = 2 * time.Minute
 // watch follows a container to its end and records it.
 func (s Store) watch(d *docker, j Job) error {
 	var since, silent time.Time
+	partial := false // the output on file may lack some
 	for {
-		_ = d.logs(context.Background(), j.Name, true, since, os.Stdout)
+		if err := d.logs(context.Background(), j.Name, true, since, os.Stdout); err != nil || !since.IsZero() {
+			partial = true
+		}
 		since = time.Now()
 		e, err := d.inspect(j.Name)
 		switch {
+		case err == nil && !e.Ours: // gone, and the name is another's
+			return s.containerEnded(d, j, nil, partial)
 		case err == nil && (e.State == "exited" || e.State == "dead"):
-			return s.containerEnded(d, j, &e)
+			return s.containerEnded(d, j, &e, partial)
 		case err == nil: // still there: the output is followed again
 			silent = time.Time{}
 		case !s.machine().MayRun(): // the guard stopped everything
-			return s.containerEnded(d, j, nil)
+			return s.containerEnded(d, j, nil, partial)
 		case silent.IsZero():
 			silent = since
 		case since.Sub(silent) > engineWait:
-			return s.containerEnded(d, j, nil)
+			return s.containerEnded(d, j, nil, partial)
 		}
 		time.Sleep(time.Second)
 	}
 }
 
 // containerEnded records how a job ended; e is nil when nobody could tell. A
-// job that succeeded loses its container at once, its output being saved.
-func (s Store) containerEnded(d *docker, j Job, e *ending) error {
+// job that succeeded loses its container, once its output is saved and its end
+// is written down. partial says that the output has to be saved again.
+func (s Store) containerEnded(d *docker, j Job, e *ending, partial bool) error {
+	if e != nil && partial && s.saveLogs(d, j.Name) == nil {
+		partial = false
+	}
 	succeeded := e != nil && e.Exit == 0
-	gone := succeeded && !j.Keep && !s.cancelled(j.Name) && d.removed(j.Name) == nil
-	return s.change(j.Name, func(x *Job) error {
-		x.State, x.Paused, x.Why, x.Ended = stateEnded, false, "", time.Now()
-		x.Result = "interrupted"
+	err := s.change(j.Name, func(x *Job) error {
+		x.State, x.Paused, x.Why, x.Ended, x.Making = stateEnded, false, "", time.Now(), false
+		x.Result, x.Partial = "interrupted", partial
 		if e != nil {
 			x.OOM, x.Disk = e.OOM, max(x.Disk, e.Disk)
 			switch {
@@ -274,31 +366,99 @@ func (s Store) containerEnded(d *docker, j Job, e *ending) error {
 		if s.cancelled(x.Name) {
 			x.Result = "cancelled"
 		}
-		x.Tidied = gone
 		s.learn(*x)
 		return nil
 	})
+	// With output still to be saved, the container is the dispatcher's.
+	if err != nil || !succeeded || partial || j.Keep || s.cancelled(j.Name) || d.removed(j.Name) != nil {
+		return err
+	}
+	return s.change(j.Name, func(x *Job) error { x.Tidied = true; return nil })
 }
 
-// cancelContainer kills the container of a job being cancelled. A paused one
-// may not take the signal.
-func cancelContainer(j Job) {
-	d := &docker{bin: j.Engine}
-	if j.Paused {
+// cancelContainer kills the container of a job being cancelled, if it is ours.
+// A paused one may not take the signal.
+func cancelContainer(s Store, j Job) {
+	d := s.docker(j.Engine)
+	e, err := d.inspect(j.Name)
+	if err != nil || !e.Ours { // not there yet: its supervisor kills it when it is
+		return
+	}
+	if e.State == "paused" {
 		_ = d.resume(j.Name)
 	}
-	_ = d.kill(j.Name) // not there yet: its supervisor kills it when it is
+	_ = d.kill(j.Name)
 }
 
 // checkEvery is the least time between two tries to start the software.
 var checkEvery = 2 * time.Minute
 
-// engineState is what the dispatcher keeps of the software between ticks.
+var (
+	// patience is how long a tick waits for the software before going on
+	// without it.
+	patience = 3 * time.Second
+	// freshness is how old an answer may be and still be used.
+	freshness = 20 * time.Second
+	// tidyEvery is how often finished containers are looked over.
+	tidyEvery = time.Minute
+)
+
+// engineState is what the dispatcher keeps of the software between ticks. What
+// may hang is done beside the loop.
 type engineState struct {
-	d        docker
-	mu       sync.Mutex
-	checking bool
-	checked  time.Time
+	d      docker            // used by the question under way, one at a time
+	answer chan engineAnswer // of the question under way
+	asked  time.Time
+
+	mu             sync.Mutex
+	checking       bool
+	tidying        bool
+	tidied         time.Time
+	wanted, atRest bool
+}
+
+type engineAnswer struct {
+	memory int64
+	cpus   int
+	all    []container
+	used   map[string]boxUse
+	images map[string]bool
+	err    error
+}
+
+// ask gets what the software says, or nothing when it takes too long. A late
+// answer is used by the tick that finds it.
+func (g *engineState) ask(bin, mine string, images []string) (engineAnswer, bool) {
+	wait := time.Duration(0)
+	if g.answer == nil {
+		g.d.bin, g.d.mine = bin, mine
+		g.answer, g.asked, wait = make(chan engineAnswer, 1), time.Now(), patience
+		go func(to chan<- engineAnswer, d *docker) {
+			var a engineAnswer
+			if a.memory, a.cpus, a.err = d.machine(); a.err == nil {
+				a.all, a.err = d.containers()
+			}
+			if a.err == nil {
+				a.used, a.err = d.used()
+			}
+			if a.err == nil {
+				a.images = map[string]bool{}
+				for _, image := range images {
+					a.images[image] = d.hasImage(image)
+				}
+			}
+			to <- a
+		}(g.answer, &g.d)
+	}
+	late := time.NewTimer(wait)
+	defer late.Stop()
+	select {
+	case a := <-g.answer:
+		g.answer = nil
+		return a, a.err == nil && time.Since(g.asked) < freshness
+	case <-late.C:
+		return engineAnswer{}, false
+	}
 }
 
 // wake runs the extension's check beside the loop, which goes on with the plain
@@ -307,13 +467,16 @@ func (s Store) wake(extension string) {
 	g := s.engine
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.checking || time.Since(g.checked) < checkEvery {
+	if g.checking {
 		return
 	}
-	g.checking, g.checked = true, time.Now()
+	g.checking = true
 	go func() {
-		if err := s.startEngine(extension); err != nil {
-			log.Printf("jobs: %s: %v", extension, err)
+		// The guard is asked right before anything is started.
+		if s.machine().MayRun() && s.mayCheck() {
+			if err := s.startEngine(extension); err != nil {
+				log.Printf("jobs: %s: %v", extension, err)
+			}
 		}
 		g.mu.Lock()
 		g.checking = false
@@ -322,45 +485,38 @@ func (s Store) wake(extension string) {
 }
 
 // look fills in the room for containers and brings the jobs up to date with
-// them. jobs are the live ones. ok is false when the software does not answer.
-func (s Store) look(jobs []*Job, r *room) (d *docker, ok bool) {
+// them. jobs are the live ones. The command is nil without container jobs.
+func (s Store) look(jobs []*Job, r *room) *docker {
 	var first, waiting *Job
+	var images []string
 	for _, j := range jobs {
-		if j.Image != "" {
-			first = j
-			if j.State == stateWaiting && waiting == nil {
+		if j.Image == "" {
+			continue
+		}
+		first = j
+		if j.State == stateWaiting {
+			images = append(images, j.Image)
+			if waiting == nil {
 				waiting = j
 			}
 		}
 	}
 	if first == nil {
-		return nil, false
+		return nil
 	}
-	d = &s.engine.d
-	d.bin = first.Engine
-	down := func() (*docker, bool) {
+	d := s.docker(first.Engine)
+	a, ok := s.engine.ask(d.bin, d.mine, images)
+	if !ok {
 		r.BoxDown = "waiting for " + s.titleOf(first.Extension) + " to answer"
 		if waiting != nil {
 			s.wake(waiting.Extension)
 		}
-		return d, false
+		return d
 	}
-	memory, cpus, err := d.machine()
-	if err != nil {
-		return down()
-	}
-	all, err := d.containers()
-	if err != nil {
-		return down()
-	}
-	used, err := d.used()
-	if err != nil {
-		return down()
-	}
-	r.BoxMemory, r.BoxCPUs = usable(memory, s.machine().Memory()), cpus
-	r.Box, r.Others, r.Images = used, map[string]bool{}, map[string]bool{}
+	r.BoxTotal, r.BoxMemory, r.BoxCPUs = a.memory, usable(a.memory, s.machine().Memory()), a.cpus
+	r.Box, r.Others, r.Images = a.used, map[string]bool{}, a.images
 	by := map[string]container{}
-	for _, c := range all {
+	for _, c := range a.all {
 		if c.Ours {
 			by[c.Name] = c
 		} else if c.up() {
@@ -368,17 +524,11 @@ func (s Store) look(jobs []*Job, r *room) (d *docker, ok bool) {
 		}
 	}
 	for _, j := range jobs {
-		if j.Image == "" {
-			continue
-		}
-		if _, seen := r.Images[j.Image]; !seen && j.State == stateWaiting {
-			r.Images[j.Image] = d.hasImage(j.Image)
-		}
 		c, there := by[j.Name]
-		if j.State != stateRunning || !there || !c.up() {
+		if j.Image == "" || j.State != stateRunning || !there || !c.up() {
 			continue
 		}
-		u := used[j.Name]
+		u := a.used[j.Name]
 		err := s.change(j.Name, func(x *Job) error {
 			if x.State != stateRunning {
 				return nil
@@ -398,10 +548,10 @@ func (s Store) look(jobs []*Job, r *room) (d *docker, ok bool) {
 			log.Printf("jobs: %v", err)
 		}
 		if s.cancelled(j.Name) {
-			cancelContainer(*j)
+			cancelContainer(s, *j)
 		}
 	}
-	return d, true
+	return d
 }
 
 // keepFailed is how long a failed job's container stays for a look inside.
@@ -412,36 +562,28 @@ func (j Job) failed() bool { return j.Result != "succeeded" }
 // untidy says whether a finished container job may still have its container.
 func (j Job) untidy() bool { return j.Image != "" && j.State == stateEnded && !j.Tidied }
 
-// saveLogs writes a container's whole output over the job's, or nothing. It is
-// for a job whose supervisor did not see its end.
+// saveLogs writes a container's whole output over the job's, or nothing.
 func (s Store) saveLogs(d *docker, name string) error {
-	tmp := s.outputPath(name) + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(s.jobDir(name), "output-*") // made 0600
 	if err != nil {
 		return err
 	}
+	defer os.Remove(f.Name()) // gone already when the rename worked
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	err = errors.Join(d.logs(ctx, name, false, time.Time{}, f), f.Close())
-	if err != nil {
-		os.Remove(tmp)
+	if err := errors.Join(d.logs(ctx, name, false, time.Time{}, f), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.outputPath(name))
+	return os.Rename(f.Name(), s.outputPath(name))
 }
 
-// discard removes the container of a finished job, its output saved first.
-func (s Store) discard(d *docker, j Job, c container, there bool) error {
-	if !there {
-		return nil
-	}
+// discard removes a container whose job is over, its output saved first when
+// the file may lack some.
+func (s Store) discard(d *docker, j Job, c container) error {
 	if c.up() { // a job that is over runs nothing
-		if c.State == "paused" {
-			_ = d.resume(j.Name)
-		}
-		_ = d.kill(j.Name)
+		s.end(d, c)
 	}
-	if j.Result == "interrupted" || j.Result == "" {
+	if j.Partial || j.Result == "interrupted" || j.Result == "" {
 		if err := s.saveLogs(d, j.Name); err != nil && d.exists(j.Name) {
 			return fmt.Errorf("%s: %w", j.Name, err)
 		}
@@ -449,47 +591,104 @@ func (s Store) discard(d *docker, j Job, c container, there bool) error {
 	return d.removed(j.Name)
 }
 
+// end kills a container, which a paused one may not take.
+func (s Store) end(d *docker, c container) {
+	if c.State == "paused" {
+		_ = d.resume(c.Name)
+	}
+	_ = d.kill(c.Name)
+}
+
+// orphaned says whether a container of ours has no job at all. One whose job
+// cannot be read is not: what cannot be read is kept.
+func (s Store) orphaned(name string) bool {
+	if !validName.MatchString(name) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(s.jobDir(name), "job.json"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// tidyBeside looks over finished containers beside the loop, now and then, and
+// at once when disk has become wanted or there is nothing left to do.
+func (s Store) tidyBeside(all []Job, wanted, rest bool) {
+	i := slices.IndexFunc(all, func(j Job) bool { return j.Image != "" })
+	if i < 0 {
+		return
+	}
+	g := s.engine
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	due := time.Since(g.tidied) >= tidyEvery || wanted && !g.wanted || rest && !g.atRest
+	if g.tidying || !due {
+		return
+	}
+	g.tidying, g.tidied, g.wanted, g.atRest = true, time.Now(), wanted, rest
+	d, jobs := s.docker(all[i].Engine), slices.Clone(all)
+	go func() {
+		if err := s.tidy(d, jobs, wanted); err != nil {
+			log.Printf("jobs: %v", err)
+		}
+		g.mu.Lock()
+		g.tidying = false
+		g.mu.Unlock()
+	}()
+}
+
+// busy says whether finished containers are still being looked over.
+func (g *engineState) busy() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.tidying
+}
+
 // tidy gives back the space of finished containers. A failed job's container
-// stays a while, unless disk is wanted. Nothing is started for this.
+// stays a while, unless disk is wanted. A container of ours with no live job
+// is killed, however it came to be. Nothing is started for this.
 func (s Store) tidy(d *docker, jobs []Job, wanted bool) (err error) {
-	var by map[string]container
-	for _, j := range jobs {
-		if !j.untidy() {
+	all, lerr := d.containers()
+	if lerr != nil {
+		return nil // another time
+	}
+	there := map[string]bool{}
+	for _, c := range all {
+		if !c.Ours {
 			continue
 		}
-		if by == nil {
-			if d == nil {
-				d = &docker{bin: j.Engine}
+		there[c.Name] = true
+		j, jerr := s.load(c.Name)
+		if jerr != nil {
+			if s.orphaned(c.Name) {
+				s.end(d, c)
+				err = errors.Join(err, d.removed(c.Name))
 			}
-			all, lerr := d.containers()
-			if lerr != nil {
-				return nil // another time
-			}
-			by = map[string]container{}
-			for _, c := range all {
-				if c.Ours {
-					by[c.Name] = c
-				}
-			}
+			continue
 		}
-		c, there := by[j.Name]
+		if j.State != stateEnded {
+			continue
+		}
+		if c.up() {
+			s.end(d, c)
+		}
 		over := j.Ended
 		if over.IsZero() {
 			over = j.Lost
 		}
-		keep := j.Keep || j.failed() && !wanted && time.Since(over) < keepFailed
-		if there && keep && !c.up() {
+		if j.Keep || j.failed() && !wanted && time.Since(over) < keepFailed {
 			continue
 		}
-		if there && keep { // still running, though the job is over
-			_ = d.kill(j.Name)
-			continue
-		}
-		if derr := s.discard(d, j, c, there); derr != nil {
+		c.State = "exited"
+		if derr := s.discard(d, j, c); derr != nil {
 			err = errors.Join(err, derr)
 			continue
 		}
-		cerr := s.change(j.Name, func(x *Job) error { x.Tidied = true; return nil })
+		delete(there, c.Name)
+	}
+	for _, j := range jobs {
+		if !j.untidy() || there[j.Name] {
+			continue
+		}
+		cerr := s.change(j.Name, func(x *Job) error { x.Tidied = x.State == stateEnded; return nil })
 		if !errors.Is(cerr, fs.ErrNotExist) {
 			err = errors.Join(err, cerr)
 		}
@@ -497,9 +696,10 @@ func (s Store) tidy(d *docker, jobs []Job, wanted bool) (err error) {
 	return err
 }
 
-// dropContainers removes the containers of finished jobs, for "clean". stuck
-// are those that could not be, whose files stay too. It says how many
-// containers of older versions there are: they are left alone.
+// dropContainers removes, for "clean", the containers of finished jobs and
+// those of no job. stuck are the jobs whose container could not be removed,
+// whose files stay too. It says how many containers of older versions there
+// are: they are left alone. The lock is held.
 func (s Store) dropContainers(all []Job) (stuck map[string]bool, older int, err error) {
 	stuck = map[string]bool{}
 	sup, found := s.supplier()
@@ -507,32 +707,39 @@ func (s Store) dropContainers(all []Job) (stuck map[string]bool, older int, err 
 	var list []container
 	lerr := errors.New("no installed extension runs containers")
 	if found {
-		d = &docker{bin: sup.Bin}
+		d = s.docker(sup.Bin)
 		list, lerr = d.containers()
 	}
 	by := map[string]container{}
 	for _, c := range list {
-		if c.Ours {
-			by[c.Name] = c
-		} else {
+		switch {
+		case !c.Ours:
 			older++
+		case s.orphaned(c.Name):
+			s.end(d, c)
+			err = errors.Join(err, d.removed(c.Name))
+		default:
+			by[c.Name] = c
 		}
 	}
+	unseen := 0
 	for _, j := range all {
-		if !j.untidy() {
-			continue
-		}
-		if lerr != nil {
-			stuck[j.Name] = true
+		if j.Image == "" || j.State != stateEnded {
 			continue
 		}
 		c, there := by[j.Name]
-		if derr := s.discard(d, j, c, there); derr != nil {
-			stuck[j.Name], err = true, errors.Join(err, derr)
+		switch {
+		case there:
+			if derr := s.discard(d, j, c); derr != nil {
+				stuck[j.Name], err = true, errors.Join(err, derr)
+			}
+		case lerr != nil && !j.Tidied:
+			stuck[j.Name] = true
+			unseen++
 		}
 	}
-	if lerr != nil && len(stuck) > 0 {
-		err = fmt.Errorf("the containers of %d job(s) could not be removed, so they stay: %w", len(stuck), lerr)
+	if unseen > 0 {
+		err = fmt.Errorf("the containers of %d job(s) could not be removed, so they stay: %w", unseen, lerr)
 	}
 	return stuck, older, err
 }

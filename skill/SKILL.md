@@ -12,9 +12,9 @@ Each Mac on the list belongs to someone else. It works only while its lid is clo
 ## Run a job
 
 1. `tentacles macs`. Choose a Mac in `working`. If it is `stopped`, ask the user to close its lid and connect the charger. In `maintenance` the job runs, but tell the user that the watch is paused.
-2. In the project folder: `tentacles run -- sh -c "npm ci && npm test"`. It prints the job name and returns at once, with `waiting: why` when the job has to wait its turn. Add `--memory 3` before `--` if the job needs about 3 GB.
+2. In the project folder: `tentacles run -- sh -c "npm ci && npm test"`. It prints the job name and, without `--image`, returns at once, with `waiting: why` when the job has to wait its turn. Add `--memory 3` before `--` if the job needs about 3 GB.
 3. `tentacles jobs` shows the state. `tentacles logs <job>` shows the output. `tentacles logs -f <job>` waits until the end, so run it in the background.
-   To run it in a container instead, add `--image <image>`, such as `tentacles run --image node:22 -- npm test`. The folder is `/app` there, and only what the job writes in it stays. `--keep` keeps the container until the jobs are cleaned. It needs an extension that runs containers; if there is none, the command says which to add.
+   To run it in a container instead, add `--image <image>`, such as `tentacles run --image node:22 -- npm test`. The folder is `/app` there, and only what the job writes in it stays. `--keep` keeps the container until the jobs are cleaned. It needs an extension that runs containers; if there is none, the command says which to add. With `--image`, `run` waits until the command starts, which may take a download, so allow for it or run it in the background.
 4. `tentacles pull <path>` brings a result back, such as `tentacles pull dist`, from the latest job's folder; `--job <job>` picks another. It overwrites local files of the same name.
 
 Good to know:

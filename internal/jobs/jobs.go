@@ -8,6 +8,7 @@
 package jobs
 
 import (
+	"bufio"
 	"cmp"
 	"crypto/sha256"
 	"encoding/json"
@@ -71,6 +72,9 @@ type Job struct {
 	NeedDisk  int64  `json:"need_disk,omitempty"`
 	OOM       bool   `json:"oom,omitempty"`
 	Tidied    bool   `json:"tidied,omitempty"` // its container is gone
+	Making    bool   `json:"making,omitempty"` // its container is being made
+	// Partial says the output on file may lack some of the container's.
+	Partial bool `json:"partial,omitempty"`
 	// Lost is when a job was found over with nobody having seen it end.
 	Lost time.Time `json:"lost,omitzero"`
 	// Cancelling is true while a running job is being asked to stop.
@@ -542,7 +546,7 @@ func (s Store) Queue(name string, command []string, memory int64, options ...Opt
 		if err != nil {
 			return j, err
 		}
-		pending := j.State == stateWaiting && j.Why == "" || o.Wait && j.State == stateStarting && j.Image != ""
+		pending := j.State == stateWaiting && j.Why == "" || o.Wait && j.Image != "" && (j.State == stateStarting || j.Making && j.State == stateRunning)
 		if pending && time.Now().Before(end) {
 			continue
 		}
@@ -669,7 +673,7 @@ func (s Store) Logs(w io.Writer, name string, tail int, follow bool) error {
 			return err
 		}
 		if !follow || !j.live() {
-			return nil
+			return s.rest(w, f, name)
 		}
 		if j.State == stateWaiting {
 			if err := s.kick(); err != nil {
@@ -678,6 +682,39 @@ func (s Store) Logs(w io.Writer, name string, tail int, follow bool) error {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
+}
+
+// rest writes what a follower of an output has not had, when the output was
+// saved again meanwhile: from where the two begin to differ.
+func (s Store) rest(w io.Writer, had *os.File, name string) error {
+	now, err := os.Open(s.outputPath(name))
+	if err != nil {
+		return nil // nothing newer to tell
+	}
+	defer now.Close()
+	a, aerr := had.Stat()
+	b, berr := now.Stat()
+	if aerr != nil || berr != nil || os.SameFile(a, b) {
+		return nil
+	}
+	if _, err := had.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	old, fresh := bufio.NewReader(had), bufio.NewReader(now)
+	var same int64
+	for {
+		x, xerr := old.ReadByte()
+		y, yerr := fresh.ReadByte()
+		if xerr != nil || yerr != nil || x != y {
+			break
+		}
+		same++
+	}
+	if _, err := now.Seek(same, io.SeekStart); err != nil {
+		return err
+	}
+	_, err = io.Copy(w, now)
+	return err
 }
 
 // status is the state of a job with why, when there is a why.
@@ -689,6 +726,8 @@ func (j Job) status() string {
 		return "paused: " + j.Why
 	case j.State == stateStarting && j.Why != "":
 		return "starting: " + j.Why
+	case j.Making && j.State == stateRunning:
+		return "starting"
 	case j.OOM:
 		return j.Result + ", out of memory"
 	}
@@ -745,7 +784,12 @@ func (s Store) Print(w io.Writer) error {
 		if !j.Started.IsZero() {
 			started = j.Started.Format("Jan 2 15:04")
 		}
-		line := fmt.Sprintf("%s\t%s\t%s\t%s", j.Name, oneLine.Replace(j.status()), started, oneLine.Replace(cmd))
+		// A long reason would widen every line: "logs" and the app have it all.
+		state := oneLine.Replace(j.status())
+		if r := []rune(state); len(r) > 80 {
+			state = string(r[:79]) + "…"
+		}
+		line := fmt.Sprintf("%s\t%s\t%s\t%s", j.Name, state, started, oneLine.Replace(cmd))
 		if images {
 			line += "\t" + j.Image
 		}
@@ -780,7 +824,7 @@ func (s Store) Cancel(name string, grace time.Duration) error {
 		return cmp.Or(err, unwritten)
 	}
 	if j.Image != "" && j.State == stateRunning {
-		cancelContainer(j)
+		cancelContainer(s, j)
 	}
 	s.signal(name, syscall.SIGCONT) // a paused one would not hear
 	s.signal(name, syscall.SIGTERM)
@@ -796,7 +840,7 @@ func (s Store) Cancel(name string, grace time.Duration) error {
 	}
 	s.kill(name)
 	if j.Image != "" {
-		cancelContainer(j)
+		cancelContainer(s, j)
 	}
 	return unwritten
 }
@@ -832,21 +876,33 @@ func (s Store) drop(j Job) error {
 // stays, with its results: kept says how many did. One that cannot be deleted
 // does not stop the others.
 func (s Store) Clean(projects bool) (kept int, err error) {
+	kept, idle, err := s.clean(projects)
+	// Outside the lock, which other commands wait for: it may take minutes.
+	if sup, ok := s.supplier(); ok && idle { // an image on its way stays
+		if said, perr := s.docker(sup.Bin).prune(); perr == nil && said != "" && s.Err != nil {
+			fmt.Fprintln(s.Err, said)
+		}
+	}
+	return kept, err
+}
+
+// clean is Clean under the lock. idle is true when no job is starting.
+func (s Store) clean(projects bool) (kept int, idle bool, err error) {
 	unlock, err := s.lock()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer unlock()
 	all, err := s.List()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	// Containers first: a job whose container stays keeps its files.
 	stuck, older, failed := s.dropContainers(all)
 	busy := map[string]bool{}
 	starting := false
 	for _, j := range all {
-		starting = starting || j.State == stateStarting
+		starting = starting || j.State == stateStarting || j.Making && j.State == stateRunning
 		switch {
 		case j.live() && !s.abandoned(j):
 			busy[j.Project] = true
@@ -865,22 +921,17 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 			failed = errors.Join(failed, s.drop(j))
 		}
 	}
-	if sup, ok := s.supplier(); ok && !starting { // an image on its way stays
-		if said, err := (&docker{bin: sup.Bin}).prune(); err == nil && said != "" && s.Err != nil {
-			fmt.Fprintln(s.Err, said)
-		}
-	}
 	if older > 0 && s.Err != nil {
 		fmt.Fprintf(s.Err, "%d container(s) of an older version were left alone\n", older)
 	}
 	unknown, err := s.sweep()
 	failed = errors.Join(failed, err)
 	if !projects {
-		return kept, failed
+		return kept, !starting, failed
 	}
 	dirs, err := os.ReadDir(filepath.Join(s.Dir, "projects"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return kept, errors.Join(failed, err)
+		return kept, !starting, errors.Join(failed, err)
 	}
 	for _, d := range dirs {
 		// A job nobody can read may be working in the folder of its project,
@@ -890,7 +941,7 @@ func (s Store) Clean(projects bool) (kept int, err error) {
 			failed = errors.Join(failed, removeAll(filepath.Join(s.Dir, "projects", d.Name())))
 		}
 	}
-	return kept, failed
+	return kept, !starting, failed
 }
 
 // sweep removes what a cut left and no job knows: half made job folders and

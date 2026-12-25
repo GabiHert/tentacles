@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 		fakeDocker(filepath.Dir(os.Args[0]), os.Args[1:])
 		return
 	}
-	engineWait = 2 * time.Second
+	engineWait, tidyEvery = 2*time.Second, 200*time.Millisecond
 	if len(os.Args) > 2 {
 		switch s := testStore(os.Args[2]); os.Args[1] {
 		case "supervise":
@@ -82,10 +82,17 @@ func (m testMac) MayRun() bool {
 	}
 	return !m.exists("open")
 }
-func (m testMac) Memory() int64                  { return m.number("memory", 6<<30) }
-func (testMac) CPUs() int                        { return 8 }
-func (m testMac) Pressed() bool                  { return m.exists("pressed") }
-func (m testMac) DiskFree(string) (int64, error) { return m.number("disk", 50e9), nil }
+func (m testMac) Memory() int64 { return m.number("memory", 6<<30) }
+func (testMac) CPUs() int       { return 8 }
+func (m testMac) Pressed() bool { return m.exists("pressed") }
+
+// The projects may be on a volume of their own.
+func (m testMac) DiskFree(dir string) (int64, error) {
+	if filepath.Base(dir) == "projects" && m.exists("disk-projects") {
+		return m.number("disk-projects", 0), nil
+	}
+	return m.number("disk", 50e9), nil
+}
 
 // Processes are those of this Mac, but only what a test's jobs take counts.
 func (m testMac) Processes() ([]Process, error) {

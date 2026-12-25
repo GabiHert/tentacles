@@ -25,7 +25,8 @@ type fakeBox struct {
 	Name, Project, Image, Folder string
 	Pid                          int
 	Cap                          string
-	Ours, Paused                 bool
+	Ours                         string // the value of the queue's label
+	Paused                       bool
 }
 
 // fakeDocker keeps each container in a file beside itself. "mem:500" says that
@@ -75,6 +76,13 @@ func fakeDocker(dir string, args []string) {
 	if exists("down") {
 		fail("Cannot connect to the Docker daemon")
 	}
+	if exists("hang") {
+		time.Sleep(30 * time.Second)
+		fail("hung")
+	}
+	if args[0] == "stats" && exists("no-stats") || args[0] == "logs" && exists("no-logs") {
+		fail("error from daemon")
+	}
 	name := args[len(args)-1]
 	os.MkdirAll(filepath.Join(dir, "containers"), 0o755)
 	switch args[0] {
@@ -87,11 +95,7 @@ func fakeDocker(dir string, args []string) {
 				fmt.Printf("%s\t10MB (virtual 1GB)\n", b.Name)
 				continue
 			}
-			ours := ""
-			if b.Ours {
-				ours = "1"
-			}
-			fmt.Printf("%s\t%s\t%s\t%s\n", b.Name, b.Project, s, ours)
+			fmt.Printf("%s\t%s\t%s\t%s\n", b.Name, b.Project, s, b.Ours)
 		}
 	case "stats":
 		for _, b := range all() {
@@ -106,6 +110,9 @@ func fakeDocker(dir string, args []string) {
 	case "image":
 		switch {
 		case args[1] == "prune":
+			if exists("slow-image") {
+				time.Sleep(3 * time.Second)
+			}
 			touch("pruned", "")
 			fmt.Println("Total reclaimed space: 0B")
 		case (strings.HasPrefix(name, "absent") || name == "slow") && !exists("images/"+name), name == "bad":
@@ -123,6 +130,9 @@ func fakeDocker(dir string, args []string) {
 		}
 		touch("images/"+name, "")
 	case "run":
+		for n := 0; exists("slow-run") && n < 600; n++ {
+			time.Sleep(50 * time.Millisecond)
+		}
 		var b fakeBox
 		i := 1
 		for ; strings.HasPrefix(args[i], "-"); i++ {
@@ -139,7 +149,9 @@ func fakeDocker(dir string, args []string) {
 				if p, ok := strings.CutPrefix(v, jobLabel+"="); ok {
 					b.Project = p
 				}
-				b.Ours = b.Ours || v == queueLabel+"=1"
+				if value, ok := strings.CutPrefix(v, queueLabel+"="); ok {
+					b.Ours = value
+				}
 			case "-v":
 				b.Folder = strings.TrimSuffix(v, ":/app")
 			}
@@ -180,13 +192,16 @@ func fakeDocker(dir string, args []string) {
 		if s, _ := state(load(name)); s != "exited" {
 			fail("container is running")
 		}
+		// What the job's file says as its container goes.
+		raw, _ := os.ReadFile(filepath.Join(dir, "t", "jobs", name, "job.json"))
+		touch("at-rm/"+name, string(raw))
 		for _, ext := range []string{".json", ".exit", ".out"} {
 			os.Remove(path(name, ext))
 		}
 	case "inspect":
 		b := load(name)
 		s, code := state(b)
-		fmt.Println(s, code, exists("oom"), 1000)
+		fmt.Printf("%s|%d|%t|1000|%s\n", s, code, exists("oom"), b.Ours)
 	case "logs":
 		b := load(name)
 		follow, since := false, false
@@ -252,7 +267,7 @@ func (h rig) extension(name, script string) {
 
 func (h rig) reserveBox(project, image string, files map[string]string) Job {
 	h.t.Helper()
-	j, err := h.ReserveImage(project, image, []string{"orbstack"})
+	j, err := h.ReserveImage(project, image, 0, []string{"orbstack"})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -391,7 +406,8 @@ func TestAfterTheEndOfAContainer(t *testing.T) {
 	if got := h.ended(failed.Name).Result; got != "failed (exit code 3)" {
 		t.Fatal(got)
 	}
-	if h.has(good.Name) || !h.has(kept.Name) || !h.has(failed.Name) {
+	h.until("the good one's container goes", func() bool { return !h.has(good.Name) })
+	if !h.has(kept.Name) || !h.has(failed.Name) {
 		t.Error("containers:", h.has(good.Name), h.has(kept.Name), h.has(failed.Name))
 	}
 	if got := h.output(good.Name); got != "1\n2\nbad\n" {
@@ -574,8 +590,8 @@ func TestSoftwareThatStaysDown(t *testing.T) {
 	// Plain jobs go on beside it.
 	h.succeeded(h.send("b", "true", 0.1).Name)
 	time.Sleep(time.Second)
-	// Once at reserve, then once by the dispatcher in two minutes.
-	if got := h.checks(); got != 2 {
+	// Once at reserve: the dispatcher waits its two minutes from there.
+	if got := h.checks(); got != 1 {
 		t.Fatal("checks:", got)
 	}
 	h.remove("down")
@@ -710,7 +726,7 @@ func TestWithoutSoftwareThatRunsContainers(t *testing.T) {
 		if c.installed != "" {
 			h.extension(c.installed, "check() { :; }\ninstall() { :; }\n")
 		}
-		if _, err := h.ReserveImage("p", "alpine", []string{"orbstack"}); err == nil || err.Error() != c.want {
+		if _, err := h.ReserveImage("p", "alpine", 0, []string{"orbstack"}); err == nil || err.Error() != c.want {
 			t.Error(err)
 		}
 	}
@@ -775,9 +791,8 @@ func TestAContainerThatSucceededGoesWithoutADispatcher(t *testing.T) {
 	h.until("the dispatcher is gone", func() bool { return h.dispatcher() == 0 })
 	h.release("a")
 	h.succeeded(a.Name)
-	if h.has(a.Name) {
-		t.Fatal("the container stayed")
-	}
+	// Its end is written first, then it goes.
+	h.until("its container goes", func() bool { return !h.has(a.Name) })
 }
 
 // What another job leaves unused raises a container's limit while it runs.

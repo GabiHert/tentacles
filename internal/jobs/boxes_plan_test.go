@@ -503,7 +503,7 @@ func TestRandomMixesAllEnd(t *testing.T) {
 }
 
 func TestRunArgs(t *testing.T) {
-	got := runArgs(Job{Name: "p-1", Project: "p", Image: "i", Command: []string{"sh", "-c", "a b"}, Cap: 5}, "/f")
+	got := runArgs(Job{Name: "p-1", Project: "p", Image: "i", Command: []string{"sh", "-c", "a b"}, Cap: 5}, "/f", "1")
 	for _, want := range []string{"tentacles.job=p", "tentacles.queue=1", "1024", "/f:/app", "a b", "--memory-swap"} {
 		if !slices.Contains(got, want) {
 			t.Error(want, got)

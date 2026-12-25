@@ -18,8 +18,9 @@ const (
 	// jobLabel marks every job container with its project. Older versions list
 	// by it, and start nothing while one runs.
 	jobLabel = "tentacles.job"
-	// queueLabel marks the containers of this queue. Other versions use other
-	// labels, and nobody adopts, limits or deletes what is not theirs.
+	// queueLabel marks the containers of this queue, and its value names the
+	// store: other versions use other labels, another store on the same Mac
+	// another value, and nobody limits or deletes what is not theirs.
 	queueLabel = "tentacles.queue"
 )
 
@@ -36,13 +37,17 @@ type boxUse struct{ Memory, Disk int64 }
 
 // docker is the engine behind the command.
 type docker struct {
-	bin string
+	bin, mine string // the command, and this store's value of queueLabel
 	// sizes are slow to ask for, so they are kept for a while.
 	sizes  map[string]int64
 	sizeAt time.Time
 }
 
-const quick = 30 * time.Second
+const (
+	quick = 30 * time.Second
+	// brief is for what the dispatcher does in its loop.
+	brief = 10 * time.Second
+)
 
 func (d *docker) run(ctx context.Context, limit time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
@@ -86,7 +91,7 @@ func (d *docker) containers() ([]container, error) {
 	var all []container
 	for _, l := range strings.Split(out, "\n") {
 		if f := strings.Split(l, "\t"); len(f) == 4 {
-			all = append(all, container{Name: f[0], Project: f[1], State: f[2], Ours: f[3] == "1"})
+			all = append(all, container{Name: f[0], Project: f[1], State: f[2], Ours: f[3] == d.mine})
 		}
 	}
 	return all, nil
@@ -161,27 +166,27 @@ func (d *docker) pull(ctx context.Context, image string) error {
 // runArgs is a job as docker gets it: nothing but its folder, no privileges and
 // no socket. Equal weights let any job use a core that another leaves idle; the
 // memory limit is hard, and never swap.
-func runArgs(j Job, folder string) []string {
+func runArgs(j Job, folder, mine string) []string {
 	limit := strconv.FormatInt(j.Cap, 10)
-	args := []string{"run", "-d", "--name", j.Name, "--label", jobLabel + "=" + j.Project, "--label", queueLabel + "=1",
+	args := []string{"run", "-d", "--name", j.Name, "--label", jobLabel + "=" + j.Project, "--label", queueLabel + "=" + mine,
 		"--cpu-shares", "1024", "--memory", limit, "--memory-swap", limit,
 		"-v", folder + ":/app", "-w", "/app", j.Image}
 	return append(args, j.Command...)
 }
 
 func (d *docker) start(j Job, folder string) error {
-	_, err := d.output(time.Hour, runArgs(j, folder)...)
+	_, err := d.output(time.Hour, runArgs(j, folder, d.mine)...)
 	return err
 }
 
 func (d *docker) limit(name string, memory int64) error {
 	m := strconv.FormatInt(memory, 10)
-	_, err := d.output(quick, "update", "--memory", m, "--memory-swap", m, name)
+	_, err := d.output(brief, "update", "--memory", m, "--memory-swap", m, name)
 	return err
 }
 
-func (d *docker) pause(name string) error  { _, err := d.output(quick, "pause", name); return err }
-func (d *docker) resume(name string) error { _, err := d.output(quick, "unpause", name); return err }
+func (d *docker) pause(name string) error  { _, err := d.output(brief, "pause", name); return err }
+func (d *docker) resume(name string) error { _, err := d.output(brief, "unpause", name); return err }
 func (d *docker) kill(name string) error   { _, err := d.output(quick, "kill", name); return err }
 
 // remove never forces: a running container stays.
@@ -195,19 +200,20 @@ type ending struct {
 	Exit  int
 	OOM   bool
 	Disk  int64
+	Ours  bool // it bears this store's label
 }
 
 func (d *docker) inspect(name string) (ending, error) {
 	out, err := d.output(5*time.Minute, "inspect", "--size", "--format",
-		"{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.SizeRw}}", name)
+		`{{.State.Status}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.SizeRw}}|{{index .Config.Labels "`+queueLabel+`"}}`, name)
 	if err != nil {
 		return ending{}, err
 	}
-	f := strings.Fields(out)
-	if len(f) != 4 {
+	f := strings.Split(out, "|")
+	if len(f) != 5 {
 		return ending{}, fmt.Errorf("unexpected answer about a container: %q", out)
 	}
-	e := ending{State: f[0], OOM: f[2] == "true"}
+	e := ending{State: f[0], OOM: f[2] == "true", Ours: f[4] == d.mine}
 	e.Exit, _ = strconv.Atoi(f[1])
 	e.Disk, _ = strconv.ParseInt(f[3], 10, 64)
 	return e, nil

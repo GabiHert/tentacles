@@ -438,7 +438,7 @@ func runJob(args []string) error {
 		if *image == "" {
 			j, err = s.Reserve(fs.Arg(0))
 		} else {
-			j, err = s.ReserveImage(fs.Arg(0), *image, strings.FieldsFunc(*containers, func(r rune) bool { return r == ',' }))
+			j, err = s.ReserveImage(fs.Arg(0), *image, int64(*memory*1e9), strings.FieldsFunc(*containers, func(r rune) bool { return r == ',' }))
 		}
 		if err != nil {
 			return err
