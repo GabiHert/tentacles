@@ -12,10 +12,16 @@ import (
 // exeName is the bundle's executable: not the app's name, and with spaces, as in Tentacles.
 const exeName = "Demo Menu Bar"
 
-// TestMain lets a copy of the test binary stand in for the app: with UPDATER_TEST_SLEEP set it only sleeps.
+// TestMain lets a copy of the test binary stand in for the app: with UPDATER_TEST_SLEEP set it only runs,
+// until the test deletes its folder.
 func TestMain(m *testing.M) {
 	if os.Getenv("UPDATER_TEST_SLEEP") != "" {
-		time.Sleep(5 * time.Second)
+		self, _ := os.Executable()
+		for end := time.Now().Add(3 * time.Minute); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if _, err := os.Stat(self); err != nil {
+				break
+			}
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -37,13 +43,15 @@ func fakeApp(t *testing.T, dir, marker string) string {
 	return app
 }
 
-func runInstall(t *testing.T, newApp, dest, open string) string {
+// runInstall waits launchWait seconds for the new app: long when it does start,
+// since a loaded Mac is slow at it, and short when it never will.
+func runInstall(t *testing.T, newApp, dest, open, launchWait string) string {
 	t.Helper()
 	logPath := filepath.Join(t.TempDir(), "update.log")
 	gone := exec.Command("/usr/bin/true")
 	_ = gone.Run()
 	err := startInstaller(gone.Process.Pid, newApp, dest, "Demo", exeName, logPath, []string{
-		"UPDATER_OPEN=" + open, "UPDATER_QUIT_WAIT=5", "UPDATER_LAUNCH_WAIT=3", "UPDATER_LAUNCH_SETTLE=1"})
+		"UPDATER_OPEN=" + open, "UPDATER_QUIT_WAIT=5", "UPDATER_LAUNCH_WAIT=" + launchWait, "UPDATER_LAUNCH_SETTLE=1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +83,7 @@ func TestInstallSwapsAndRemovesStagedApp(t *testing.T) {
 	newApp := fakeApp(t, t.TempDir(), "new")
 	// The fake open starts the installed executable, as Launch Services would.
 	open := writeOpen(t, `UPDATER_TEST_SLEEP=1 "$1/Contents/MacOS/Demo Menu Bar" >/dev/null 2>&1 &`)
-	log := runInstall(t, newApp, dest, open)
+	log := runInstall(t, newApp, dest, open, "60")
 	if !strings.Contains(log, "install: done") {
 		t.Fatalf("log:\n%s", log)
 	}
@@ -92,7 +100,7 @@ func TestInstallSwapsAndRemovesStagedApp(t *testing.T) {
 func TestInstallRestoresWhenNewAppDoesNotStart(t *testing.T) {
 	dest := fakeApp(t, t.TempDir(), "old")
 	newApp := fakeApp(t, t.TempDir(), "new")
-	log := runInstall(t, newApp, dest, writeOpen(t, "exit 0"))
+	log := runInstall(t, newApp, dest, writeOpen(t, "exit 0"), "3")
 	if !strings.Contains(log, "restored the previous version") {
 		t.Fatalf("log:\n%s", log)
 	}
