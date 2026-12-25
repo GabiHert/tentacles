@@ -240,3 +240,9 @@ To publish a version, write its notes under `[Unreleased]` in `CHANGELOG.md`, co
 | `internal/prepare` | SSH rules and daemon on a new Mac |
 | `internal/install` | the LaunchDaemon |
 | `skill` | the skill, embedded in the binary |
+| `app` | Tentacles.app: the wiring, and its pages in `app/frontend` |
+| `internal/desktop` | what the app knows and does, with no window; `fakemac` pretends to be borrowed Macs for tests and the demo |
+| `internal/menubar`, `native` | the menu bar item, the popover, notifications and other macOS parts |
+| `internal/claudeapps` | connecting Claude Desktop and Claude Code |
+| `internal/update` | the app's own updates |
+| `cmd/tentacles-devserver` | the app's pages in a browser, with fake Macs |

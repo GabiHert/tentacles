@@ -17,6 +17,7 @@ All notable changes to Tentacles. The format is [Keep a Changelog](https://keepa
 
 - A Mac still on 0.4.0 must be updated before the app can show it: run the installer again, then `tentacles deploy`.
 - `tentacles clean` also works while jobs run, and leaves them alone.
+- Passwords and files only go to a Mac whose SSH key is already known. One added with `tentacles add` and never reached before is refused until you connect to it once with `ssh`.
 
 ## [0.4.0] - 2026-12-24
 
