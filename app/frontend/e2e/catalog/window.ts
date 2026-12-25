@@ -57,6 +57,9 @@ export class WindowScreen {
       .filter({ has: this.page.getByRole('button') })
       .last();
 
+  /** The card of a job: the box headed by its command. */
+  card = (command: string) => this.main().locator('section').filter({ has: this.page.getByRole('heading', { name: command, exact: true }) });
+
   toggle = (name: string) => this.page.getByRole('switch', { name });
   steps = () => this.page.getByRole('listitem');
   checkbox = (name: string | RegExp) => this.page.getByRole('checkbox', { name });
