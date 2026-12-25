@@ -74,6 +74,7 @@ test.describe('J23 a container job on a Mac without the extension', () => {
   // refuse with the words of the real one. What this shows is that the app
   // passes them on and copies nothing.
   const says = 'no installed extension runs containers; tentacles extend orbstack adds one';
+  const shown = 'No installed extension runs containers; tentacles extend orbstack adds one';
 
   test('says what to add, and copies nothing', async ({ win, stack, shot }) => {
     await win.open();
@@ -86,7 +87,7 @@ test.describe('J23 a container job on a Mac without the extension', () => {
 
     await win.press('Run again');
     await win.answer('Start job');
-    await expect.soft(win.dialog().getByRole('alert')).toContainText(says);
+    await expect(win.dialog().getByRole('alert')).toHaveText(shown);
     await shot('1-refused');
     expect(copies()).toBe(before);
     expect(jobs(stack)).toHaveLength(had);
