@@ -474,7 +474,7 @@ func mix(ws []mixed) (o outcome) {
 }
 
 // Three hundred random mixes: every job ends. The figures are those of the
-// rules as reviewed before they joined this line, and may not get worse: two
+// rules as they were before they joined this line, and may not get worse: two
 // mixes, of jobs that all grow long past what they were expected to need, use
 // more than the machine has.
 func TestRandomMixesAllEnd(t *testing.T) {

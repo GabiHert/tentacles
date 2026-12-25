@@ -183,7 +183,12 @@ func decide(jobs []*Job, r room, now time.Time) (p plan) {
 		}
 		switch {
 		case isBox && r.BoxAsking:
-			continue // nothing new to say until its software answers
+			// Nothing new to say until its software answers, but the room held
+			// for one that has waited stays held.
+			if holding == "" && r.DiskFree >= diskFloor && now.Sub(j.Queued) >= holdAfter {
+				holding = j.Name
+			}
+			continue
 		case holding != "":
 			j.Why = "room is held for " + holding + ", which has waited longer"
 		case isBox && r.BoxDown != "":

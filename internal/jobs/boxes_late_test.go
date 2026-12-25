@@ -2,7 +2,8 @@
 
 package jobs
 
-// What the second review of the container jobs found.
+// Container jobs when things are slow or cross each other: a job that is just
+// starting, software that takes its time, and a container that comes late.
 
 import (
 	"os"
@@ -192,4 +193,24 @@ func TestCancelDoesNotAskForSizes(t *testing.T) {
 	cancelContainer(h.Store, h.raw(a.Name))
 	h.until("it is killed", func() bool { return !h.up(a.Name) })
 	h.remove("no-size")
+}
+
+// The room held for a container job that has waited stays held while its
+// software is being asked, and goes only when the software is down.
+func TestRoomStaysHeldWhileAsking(t *testing.T) {
+	line := func(r room) (big, small *Job, started string) {
+		big, small = boxWaiting("big", 1500, 0), waiting("small", 100, 9*time.Minute)
+		big.Why = "what it said"
+		p := decide([]*Job{running("s", 100, 0), big, small}, r, t0.Add(holdAfter+time.Second))
+		return big, small, names(p.Start)
+	}
+	r := room{Memory: 6000 * mib, DiskFree: 50e9, CPUs: 8, Used: map[string]int64{"s": 50 * mib}, BoxAsking: true}
+	big, small, started := line(r)
+	if started != "" || small.Why != "room is held for big, which has waited longer" || big.Why != "what it said" {
+		t.Fatalf("started %q, small %q, big %q", started, small.Why, big.Why)
+	}
+	r.BoxAsking, r.BoxDown = false, "waiting for Acme to answer"
+	if _, small, started := line(r); started != "small" {
+		t.Fatalf("held for a job that cannot start: %q %q", started, small.Why)
+	}
 }

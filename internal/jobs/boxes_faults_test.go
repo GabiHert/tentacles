@@ -2,7 +2,8 @@
 
 package jobs
 
-// What a review of the container jobs found.
+// Container jobs when things go wrong: software that is silent or hangs, output
+// that cannot be followed, and containers that are nobody's or somebody else's.
 
 import (
 	"bytes"
