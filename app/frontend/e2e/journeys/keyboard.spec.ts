@@ -31,6 +31,8 @@ test.describe('J7 keyboard only', () => {
     // The form is part of the page: Tab leaves it, and comes back round.
     await win.tabTo(win.button('Start job'));
     await page.keyboard.press('Tab');
+    await expect(win.button('Cancel')).toBeFocused();
+    await page.keyboard.press('Tab');
     expect(await win.dialog().evaluate((d) => d.contains(document.activeElement))).toBe(false);
     await win.tabTo(win.field('Command'));
     await page.keyboard.press('Enter');

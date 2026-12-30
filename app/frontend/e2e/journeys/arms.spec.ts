@@ -33,17 +33,18 @@ test.describe('J27 keyboard only', () => {
   test('choose a job, open its output and cancel it', async ({ win, page, stack, shot }) => {
     await win.open();
     await send(stack, 'npm run build');
+    await expect(win.command('npm run build')).toHaveAttribute('aria-pressed', 'true');
     await send(stack, 'npm run lint');
-    await expect(win.arm('npm run build')).toContainText('Running for');
-    // The newest job is chosen by itself; the other one has to be picked.
-    await expect(win.command('npm run lint')).toHaveAttribute('aria-pressed', 'true');
-    const output = win.action('npm run build', 'Output');
+    await expect(win.arm('npm run lint')).toContainText('Running for');
+    // The output stays on the job it was on; the newer one has to be picked.
+    await expect(win.command('npm run build')).toHaveAttribute('aria-pressed', 'true');
+    const output = win.action('npm run lint', 'Output');
     await expect.poll(() => win.seen(output), 'hidden until wanted').toBe(false);
 
-    await win.tabTo(win.command('npm run build'));
+    await win.tabTo(win.command('npm run lint'));
     await page.keyboard.press('Enter');
-    await expect(win.command('npm run build')).toHaveAttribute('aria-pressed', 'true');
-    await expect(win.outputOf('npm run build')).toContainText('$ npm run build');
+    await expect(win.command('npm run lint')).toHaveAttribute('aria-pressed', 'true');
+    await expect(win.outputOf('npm run lint')).toContainText('$ npm run lint');
     await shot('1-chosen');
 
     await win.tabTo(output);
@@ -51,16 +52,16 @@ test.describe('J27 keyboard only', () => {
     await shot('2-on-output');
     await page.keyboard.press('Enter');
     await expect(win.tab('Jobs')).toHaveAttribute('aria-pressed', 'true');
-    await expect(win.picks('npm run build')).toHaveAttribute('aria-pressed', 'true');
-    await expect(win.outputOf('npm run build')).toContainText('$ npm run build');
+    await expect(win.picks('npm run lint')).toHaveAttribute('aria-pressed', 'true');
+    await expect(win.outputOf('npm run lint')).toContainText('$ npm run lint');
 
     await win.tabTo(win.button('Cancel job'));
     await page.keyboard.press('Enter');
     await expect(win.dialog('Cancel this job?')).toBeVisible();
     await win.tabTo(win.dialog().getByRole('button', { name: 'Cancel job', exact: true }));
     await page.keyboard.press('Enter');
-    await expect.poll(() => stateOf(stack, 'npm run build')).toBe('cancelled');
-    expect(stateOf(stack, 'npm run lint')).toBe('running');
+    await expect.poll(() => stateOf(stack, 'npm run lint')).toBe('cancelled');
+    expect(stateOf(stack, 'npm run build')).toBe('running');
     await shot('3-cancelled');
   });
 });
