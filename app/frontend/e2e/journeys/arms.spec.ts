@@ -38,7 +38,7 @@ test.describe('J27 keyboard only', () => {
     // The newest job is chosen by itself; the other one has to be picked.
     await expect(win.command('npm run lint')).toHaveAttribute('aria-pressed', 'true');
     const output = win.action('npm run build', 'Output');
-    expect(await win.seen(output), 'hidden until wanted').toBe(false);
+    await expect.poll(() => win.seen(output), 'hidden until wanted').toBe(false);
 
     await win.tabTo(win.command('npm run build'));
     await page.keyboard.press('Enter');
@@ -47,7 +47,7 @@ test.describe('J27 keyboard only', () => {
     await shot('1-chosen');
 
     await win.tabTo(output);
-    expect(await win.seen(output), 'seen while it has the focus').toBe(true);
+    await expect.poll(() => win.seen(output), 'seen while it has the focus').toBe(true);
     await shot('2-on-output');
     await page.keyboard.press('Enter');
     await expect(win.tab('Jobs')).toHaveAttribute('aria-pressed', 'true');
