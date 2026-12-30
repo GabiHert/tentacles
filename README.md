@@ -12,7 +12,7 @@ Tentacles.app does from the menu bar what the command does in Terminal: it shows
 2. Open it. The app is not notarized, so macOS blocks it the first time: in System Settings > Privacy & Security, choose **Open Anyway**.
 3. Click the octopus in the menu bar and add a Mac. Prepare the borrowed Mac first, as in step 1 below.
 
-The app updates itself from the releases on GitHub. The rest of this page is about the command, which is also inside the app at `Tentacles.app/Contents/MacOS/tentacles`.
+The app updates itself from the releases on GitHub. Its fonts, Geist and Geist Mono, are under the SIL Open Font License, in `app/frontend/public/licenses`. The rest of this page is about the command, which is also inside the app at `Tentacles.app/Contents/MacOS/tentacles`.
 
 ## Getting started
 

@@ -8,13 +8,14 @@ All notable changes to Tentacles. The format is [Keep a Changelog](https://keepa
 
 - `tentacles run --image` runs a job in a container, in the same line as the other jobs. It needs an extension that runs containers: run `tentacles extend orbstack` again on a Mac that already had it.
 - A Mac runs several jobs at once and queues the ones that do not fit, which start by themselves. `tentacles run --memory`, `tentacles pull --job`, and `jobs` says why one waits or is paused.
-- Tentacles.app, a menu bar app: see your borrowed Macs and their jobs, add a Mac, and install extensions without Terminal.
+- Tentacles.app, a menu bar app: see your borrowed Macs and what each one runs, add a Mac, and install extensions without Terminal. The octopus's head is the Mac and each arm is a job. It follows light and dark.
 - Connect Claude Desktop and Claude Code to your Macs from the app.
 - The app updates itself from GitHub releases.
 - The app says when job software, such as OrbStack, stopped on a Mac, and its check starts it. Run `tentacles extend orbstack` again on a Mac that already had it.
 
 ### Changed
 
+- A new octopus as the icon.
 - A Mac still on 0.4.0 must be updated before the app can show it: run the installer again, then `tentacles deploy`.
 - `tentacles clean` also works while jobs run, and leaves them alone.
 - Passwords and files only go to a Mac whose SSH key is already known. One added with `tentacles add` and never reached before is refused until you connect to it once with `ssh`.
