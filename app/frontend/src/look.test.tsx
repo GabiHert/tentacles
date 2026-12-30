@@ -291,4 +291,15 @@ describe('nothing is lost', () => {
     await click('Keep running');
     expect((screen.getByLabelText('Command') as HTMLInputElement).value).toBe('npm test');
   });
+
+  it('stays on the same output when another job arrives, and says which jobs have none', async () => {
+    const w = mount((s) => <Window state={s} />, state({ macs: [office({ jobs: [same('a')] })] }), { output: ({ job: j }: { job: string }) => ({ text: `output of ${j}` }) });
+    await act(async () => {});
+    await w.update(state({ macs: [office({ jobs: [queued('w', 'waiting', 'x'), { ...run('b'), command: 'npm start' }, same('a')] })] }));
+    has('output of a');
+    lacks('output of b');
+    expect(screen.queryByRole('button', { name: 'Output, npm start' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Output, cmd-w' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel, cmd-w' })).not.toBeNull();
+  });
 });

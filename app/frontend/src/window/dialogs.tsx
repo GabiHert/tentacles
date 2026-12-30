@@ -348,8 +348,9 @@ export function DialogView({ dialogs, state, mac, job, toast, started, inline }:
       )}
       {error && <p className="derror" role="alert">{error}</p>}
       <div className="dbuttons">
-        <button type="button" className="btn" onClick={shut}>{spec.no ?? 'Cancel'}</button>
+        {!inline && <button type="button" className="btn" onClick={shut}>{spec.no ?? 'Cancel'}</button>}
         <button type="button" className="btn pri" disabled={off} onClick={spec.go}>{spec.yes}</button>
+        {inline && <button type="button" className="btn" onClick={shut}>{spec.no ?? 'Cancel'}</button>}
       </div>
     </Dialog>
   );

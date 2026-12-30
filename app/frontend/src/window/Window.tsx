@@ -55,7 +55,11 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   // The Jobs tab shows the output of the chosen job; the Overview, that of the
   // chosen arm, or else of the first one that had its turn.
   const chosen = jobs.find((j) => j.name === picked) ?? jobs[0];
-  const held = hands.find((j) => j.name === picked) ?? hands.find((j) => j.state !== 'waiting');
+  // It stays on the same job when another one arrives.
+  const showing = useRef('');
+  const had = hands.filter((j) => j.state !== 'waiting');
+  const held = hands.find((j) => j.name === picked) ?? had.find((j) => j.name === showing.current) ?? had[0];
+  showing.current = held?.name ?? '';
   // A running job no longer refuses one: it waits its turn.
   const canRun = !!l?.runs;
   const dialogMac = state.macs.find((m) => m.alias === dialog?.mac);

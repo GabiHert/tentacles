@@ -99,6 +99,7 @@ input[type='checkbox'] { width: 16px; height: 16px; margin: 0; flex-shrink: 0; a
 .arm { position: absolute; width: 1.5px; background: currentColor; margin-left: -0.75px; }
 .row { position: relative; padding: 6px 0 6px var(--x); display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; }
 .row > .arm { top: 0; bottom: 0; }
+.arm.wait { background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 6px); }
 .rail { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .rail path { fill: none; stroke: currentColor; stroke-width: 1.5; }
 .rail .wait { stroke-dasharray: 2 4; }

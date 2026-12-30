@@ -1,5 +1,5 @@
 // A Mac drawn as an octopus at work: its head beside the name, and an arm for
-// each job. A waiting job's arm has not reached the head yet.
+// each job. The waiting ones share a dotted line that has not reached the head.
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { Job } from '../api';
 import { duration, secondsBetween } from './format';
@@ -56,11 +56,13 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
   const pad = large ? 12 : 6;
   const y = pad + 10; // the middle of a row's first line
   const armed = on ? jobs.filter(isLive) : [];
-  const step = Math.min(large ? 9 : 6, (size - 8) / Math.max(1, armed.length - 1));
-  // The first row takes the arm on the right and the last one that on the left, so none cross.
-  const at = (i: number) => size / 2 + ((armed.length - 1) / 2 - i) * step;
-  const tint = (job: Job) => (job.state === 'running' ? 's-run' : job.state === 'paused' ? 's-warn' : 's-off');
   const holds = (job: Job) => job.state !== 'waiting';
+  const held = armed.filter(holds).length;
+  const lines = held + (armed.length > held ? 1 : 0);
+  const step = Math.min(large ? 9 : 6, (size - 8) / Math.max(1, lines - 1));
+  // The first row takes the arm on the right and the last ones that on the left, so none cross.
+  const at = (i: number) => size / 2 + ((lines - 1) / 2 - Math.min(i, held)) * step;
+  const tint = (job: Job) => (job.state === 'running' ? 's-run' : job.state === 'paused' ? 's-warn' : 's-off');
 
   // An arm reaches out only for a job that came while this was on screen.
   const seen = useRef<Set<string>>();
@@ -85,10 +87,11 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
           {jobs.map((job, i) => {
             const w = words(job, now);
             const mine = armed.includes(job);
-            const from = holds(job) ? 0 : -pad - 6;
+            const from = i === held && held > 0 ? -pad - 6 : 0;
             return (
               <li key={job.name} style={{ paddingBlock: pad }} className={`row${chosen === job.name ? ' chosen' : ''}${fresh(job) ? ' new' : ''}`}>
                 {armed.slice(i + 1).map((later, k) => holds(later) && <i key={later.name} className={`arm ${tint(later)}`} style={{ left: at(i + 1 + k) }} />)}
+                {mine && !holds(job) && i < armed.length - 1 && <i className={`arm wait ${tint(job)}`} style={{ left: at(i), top: y - 7 }} />}
                 {mine && (
                   <svg className={`rail ${tint(job)}`} aria-hidden="true" width={x} height={y + 6}>
                     <path className={holds(job) ? undefined : 'wait'} d={`M${at(i)} ${from}V${y - 7}L${at(i) + 7} ${y}H${x - 20}`} />
@@ -99,7 +102,7 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
                   <button type="button" className="row-cmd" aria-pressed={chosen === job.name} onClick={() => choose(job.name)}><Mid text={job.command} mono /></button>
                   <span className={`row-fact ${w.color ?? ''}`}>{w.said && <span className="vh">{w.said}</span>}{w.fact}</span>
                   <span className="row-acts">
-                    <button type="button" className="txt" aria-label={named('Output', job)} onClick={() => output(job)}>Output</button>
+                    {holds(job) && <button type="button" className="txt" aria-label={named('Output', job)} onClick={() => output(job)}>Output</button>}
                     {canCancel(job) && <button type="button" className="txt" aria-label={named('Cancel', job)} onClick={() => cancel(job)}>Cancel</button>}
                   </span>
                 </div>

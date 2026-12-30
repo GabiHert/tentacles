@@ -55,9 +55,9 @@
 .jobs-table table { width: 100%; min-width: 520px; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .jobs-table th, .jobs-table td { padding: 0 10px; height: 30px; font-weight: 400; text-align: left; }
 .jobs-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); color: var(--mute); font-size: 12px; }
-.jobs-table thead th:nth-child(2) { width: 110px; }
-.jobs-table thead th:nth-child(3) { width: 160px; }
-.jobs-table thead th:nth-child(4) { width: 90px; }
+.jobs-table thead th:nth-child(2) { width: 100px; }
+.jobs-table thead th:nth-child(3) { width: 154px; }
+.jobs-table thead th:nth-child(4) { width: 122px; }
 .jobs-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jobs-table td:nth-child(2) { color: var(--mute); }
 .jobs-table tbody tr.on > * { background: var(--hov); }
@@ -89,7 +89,7 @@
 .limits ul { padding: 0; list-style: none; }
 .settings section:first-child h2 { margin-top: 0; }
 
-.toast { position: fixed; left: 50%; bottom: 22px; z-index: 3; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; padding: 8px 8px 8px 16px; border-radius: 8px; background: var(--ink); color: var(--bg); display: flex; align-items: center; gap: 12px; }
+.toast { position: fixed; left: 50%; bottom: 58px; z-index: 3; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; padding: 8px 8px 8px 16px; border-radius: 8px; background: var(--ink); color: var(--bg); display: flex; align-items: center; gap: 12px; }
 .toast button { min-height: 26px; padding: 0 8px; border: 0; border-radius: 4px; background: none; font-weight: 600; cursor: pointer; }
 .toast button:focus-visible { outline-color: var(--bg); outline-offset: -2px; }
 
@@ -109,7 +109,7 @@
 .track span { display: block; height: 3px; width: 45%; background: var(--acc); }
 .dialog > p.derror { color: var(--warn); }
 .dbuttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-.inline .dbuttons { flex-direction: row-reverse; }
+.inline .dbuttons { justify-content: flex-start; }
 
 .setup-view { min-height: 100vh; background: var(--bg); }
 .setup-view > .setup { max-width: 620px; margin: 0 auto; min-height: 100vh; }

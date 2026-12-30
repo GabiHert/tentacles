@@ -12,8 +12,8 @@
 .pop-broken > span { flex: 1; }
 .pop-ask { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; }
 .pop-ask p { flex: 1 0 100%; }
-.pop-others { margin: 12px -8px 0; }
-.pop-others button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+.pop-others { margin: 12px -4px 0; }
+.pop-others button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 4px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
 .pop-others button:hover { background: var(--hov); }
 .pop-others .mid { flex: 1; }
 .pop-others button > :last-child { white-space: nowrap; }
