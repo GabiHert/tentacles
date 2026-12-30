@@ -150,6 +150,8 @@ test.describe('J24 a long image name', () => {
         await win.openTab('Jobs');
         await win.picks('npm run long').click();
         const card = win.card('npm run long');
+        // Measured once the card has its finished shape, not while it cancels.
+        await expect(win.button('Run again')).toBeVisible();
         await expect(card.getByTitle(long)).toHaveText(short);
         await clearOf(card.getByTitle(long), [win.button('Run again'), win.button('Bring files back')], await rightOf(card));
         await shot(`${width}-jobs`);
