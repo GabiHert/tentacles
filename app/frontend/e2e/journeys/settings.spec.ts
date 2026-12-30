@@ -6,6 +6,7 @@ test.describe('J5 settings', () => {
     await win.pickMac('studio');
     await win.openTab('Settings');
     await expect(win.text('tentacles 0.4.0 on studio')).toBeVisible();
+    await expect(win.text('jobs@studio-mac.local')).toBeVisible();
     await shot('1-old-version');
 
     await win.press('Update studio');

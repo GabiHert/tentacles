@@ -4,64 +4,68 @@ import { expect, test } from '../fixtures';
 const project = '~/Code/my-project';
 
 test.describe('J10 more paths', () => {
-  test('Output, Details, the gear and the other popover buttons take the window there', async ({ win, popover: p, shot }) => {
+  test('Output, "Open tentacles" and Settings in the popover take the window there', async ({ win, popover: p, stack, shot }) => {
     await win.open();
     await p.open();
-    await expect(win.heading('office')).toBeVisible();
+    await expect(win.title('office')).toBeVisible();
 
     // The window is on another job and tab: Output picks the job of the popover.
     await win.openTab('Jobs');
     await win.picks('go test ./...').click();
     await expect(win.picks('go test ./...')).toHaveAttribute('aria-pressed', 'true');
     await win.openTab('Settings');
-    await p.press('Output');
+    await p.act('npm test', 'Output');
     await expect(win.tab('Jobs')).toHaveAttribute('aria-pressed', 'true');
     await expect(win.picks('npm test')).toHaveAttribute('aria-pressed', 'true');
     await expect(win.output()).toContainText('6 tests passed');
     await shot('1-output');
 
+    // "Open tentacles" opens the Mac that is open in the popover.
     await p.pick('studio');
-    await p.press('Details');
+    await p.press('Open tentacles');
     await expect(win.title('studio')).toBeVisible();
     await expect(win.tab('Overview')).toHaveAttribute('aria-pressed', 'true');
-    await shot('2-details');
+    await shot('2-open-tentacles');
 
     await win.claudePage();
     await p.press('Settings');
     await expect(win.title('studio')).toBeVisible();
     await expect(win.tab('Settings')).toHaveAttribute('aria-pressed', 'true');
-    await shot('3-gear');
+    await shot('3-settings');
 
-    await win.claudePage();
-    await p.press('Open tentacles');
-    await expect(win.title('studio')).toBeVisible();
-
+    // "Add a Mac" is there on first run only.
+    await expect(p.button('Add a Mac')).toHaveCount(0);
+    for (const mac of ['office', 'studio', 'bedroom']) expect((await stack.call('removeMac', { mac })).status).toBe(200);
+    await expect(p.heading('No Macs yet')).toBeVisible();
+    await shot('4-first-run', p.page);
     await p.press('Add a Mac');
     await expect(win.heading('Reach the other Mac')).toBeVisible();
-    await shot('4-add-a-mac');
+    await shot('5-add-a-mac');
   });
 
-  test('Run again fills the dialog with the job and starts it', async ({ win, stack, shot }) => {
+  test('Run again fills the form with the job and starts it', async ({ win, stack, shot }) => {
     stack.jobsTake(120);
     await win.open();
     await win.press('Run again');
     await expect(win.dialog('New job on office')).toBeVisible();
     await expect(win.field('Project folder')).toHaveValue(project);
     await expect(win.field('Command')).toHaveValue('npm test');
-    await shot('5-run-again');
+    await shot('6-run-again');
     await win.answer('Start job');
-    await expect(win.text(/^my-project, Running for/)).toBeVisible();
+    await expect(win.arm('npm test')).toContainText('Running for');
     const jobs = stack.fakeMac('office-mac.local').report.jobs;
     expect(jobs).toHaveLength(3);
     expect(jobs[0].state).toBe('running');
     expect(jobs[0].command.join(' ')).toContain('npm test');
   });
 
-  test('Run again of a job that was not started here asks for the folder', async ({ win }) => {
+  test('Run again of a job that was not started here asks for the folder, on the Overview', async ({ win }) => {
     await win.open();
     await win.openTab('Jobs');
     await win.picks('go test ./...').click();
     await win.press('Run again');
+    await expect(win.tab('Overview')).toHaveAttribute('aria-pressed', 'true');
+    await expect(win.dialog('New job on office')).toBeVisible();
     await expect(win.field('Project folder')).toHaveValue('');
     await expect(win.field('Command')).toHaveValue('go test ./...');
     await expect(win.button('Start job')).toBeDisabled();
@@ -85,10 +89,10 @@ test.describe('J10 more paths', () => {
   test('a lid that opens stops the job, and both screens say so', async ({ win, popover: p, stack, shot }) => {
     stack.jobsTake(120);
     await win.open();
-    await win.startJob('office', project, 'npm run long');
+    await win.startJob(project, 'npm run long');
     await expect(win.output()).toContainText('installing dependencies', { timeout: 25_000 });
     await p.open();
-    await expect(p.text(/^my-project, running for/)).toBeVisible();
+    await expect(p.arm('npm run long')).toContainText('Running for');
 
     // What the guard of that Mac reports when its lid is opened.
     stack.changeMac('office-mac.local', (m) => {
@@ -96,14 +100,15 @@ test.describe('J10 more paths', () => {
       Object.assign(m.report.status, { mode: 'stopped', lid_closed: false });
     });
 
-    await expect(win.text(/^my-project, Stopped, lid opened after/)).toBeVisible({ timeout: 30_000 });
+    await expect(win.arm('npm run long')).toContainText('lid opened after less than a minute', { timeout: 30_000 });
+    await expect(win.arm('npm run long')).toContainText('Stopped');
     await expect(win.says('Stopped: the lid is open')).toBeVisible();
     await expect(win.output()).toContainText('installing dependencies');
     await expect(win.button('New job')).toBeDisabled();
     await expect(win.button('Run again')).toBeDisabled();
-    await expect(p.text('Stopped after less than a minute, when the lid opened')).toBeVisible();
-    await shot('6-interrupted');
-    await shot('7-interrupted-popover', p.page);
+    await expect(p.arm('npm run long')).toContainText('lid opened after less than a minute');
+    await shot('7-interrupted');
+    await shot('8-interrupted-popover', p.page);
     await expect.poll(() => stack.log()).toContain(
       'notification: office stopped, and so did your job | Its lid was opened after less than a minute of npm run long | Details');
 

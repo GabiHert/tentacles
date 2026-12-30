@@ -1,6 +1,7 @@
-// What every screen owes: no broken value on it, nothing axe finds (color
-// contrast included, which a real browser can measure) and no page that
-// scrolls sideways. Findings are collected, so one run lists all of them.
+// What every screen owes, in light and in dark: no broken value on it, nothing
+// serious axe finds (color contrast included, which a real browser can
+// measure) and nothing that scrolls or sticks out sideways. Findings are
+// collected, so one run lists all of them.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import type { Page } from '@playwright/test';
@@ -14,11 +15,16 @@ export class Guard {
   readonly seen: string[] = [];
 
   async check(page: Page, screen: string) {
+    for (const scheme of ['light', 'dark'] as const) await this.checkIn(page, screen, scheme);
+    await page.emulateMedia({ colorScheme: null, reducedMotion: null });
+  }
+
+  private async checkIn(page: Page, screen: string, scheme: 'light' | 'dark') {
     const size = page.viewportSize()!;
-    const at = `${screen} at ${size.width}x${size.height}`;
+    const at = `${screen} at ${size.width}x${size.height} ${scheme}`;
     this.seen.push(at);
     // Entry animations would be measured half faded.
-    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     const shown = await page.evaluate(() =>
       [document.body.innerText, ...[...document.querySelectorAll('input')].map((i) => i.value)].join('\n'));
     const broken = shown.match(/.*(\bundefined\b|\bNaN\b|\[object Object\]|Invalid Date).*/);
@@ -34,7 +40,18 @@ export class Guard {
     });
     for (const v of violations) (v.serious ? this.found : this.notes).push(`${at}: ${v.text}`);
 
-    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    if (wide > 0) this.found.push(`${at}: the page scrolls ${wide}px sideways`);
+    const sideways = await page.evaluate(() => {
+      const out: string[] = [];
+      const name = (e: Element) => `${e.tagName.toLowerCase()}.${e.getAttribute('class') ?? ''} "${(e.textContent ?? '').slice(0, 40)}"`;
+      const page = document.documentElement;
+      if (page.scrollWidth > page.clientWidth) out.push(`the page scrolls ${page.scrollWidth - page.clientWidth}px sideways`);
+      for (const e of document.querySelectorAll('body *')) {
+        const style = getComputedStyle(e);
+        if (/auto|scroll/.test(style.overflowX) && e.scrollWidth > e.clientWidth + 1) out.push(`${name(e)} scrolls sideways`);
+        if (e.matches('button, input') && !e.closest('.vh') && e.getBoundingClientRect().right > innerWidth + 1) out.push(`${name(e)} sticks out on the right`);
+      }
+      return out;
+    });
+    for (const s of sideways) this.found.push(`${at}: ${s}`);
   }
 }

@@ -124,7 +124,7 @@ interface Fixtures {
   consoleErrors: string[];
   win: WindowScreen;
   popover: PopoverScreen;
-  /** One screenshot of a step that matters, kept when E2E_SHOTS names a folder. */
+  /** A step that matters, in light and dark, kept when E2E_SHOTS names a folder. */
   shot: (name: string, page?: Page) => Promise<void>;
 }
 
@@ -162,7 +162,12 @@ export const test = base.extend<Fixtures>({
     await use(async (name, of = page) => {
       if (!folder) return;
       mkdirSync(folder, { recursive: true });
-      await of.screenshot({ path: join(folder, `${info.titlePath[1]!.split(' ')[0]}-${name}.png`), animations: 'disabled' });
+      const file = join(folder, `${info.titlePath[1]!.split(' ')[0]}-${name}`);
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await of.emulateMedia({ colorScheme });
+        await of.screenshot({ path: `${file}-${colorScheme}.png`, animations: 'disabled' });
+      }
+      await of.emulateMedia({ colorScheme: null });
     });
   },
 });

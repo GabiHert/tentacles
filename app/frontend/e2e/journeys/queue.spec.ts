@@ -26,29 +26,36 @@ test.describe('J14 two jobs at once', () => {
   test('both run, and cancelling one leaves the other going', async ({ win, popover: p, stack, shot }) => {
     stack.jobsTake(60);
     await win.open();
-    await win.startJob('office', project, 'npm run build');
+    await win.startJob(project, 'npm run build');
     await expect(win.says('Job started on office')).toBeVisible();
     await expect(win.button('New job')).toBeEnabled();
-    await win.startJob('office', project, 'npm run lint');
+    await win.startJob(project, 'npm run lint');
 
-    await expect(win.row('npm run build')).toContainText('my-project, Running for');
-    await expect(win.row('npm run lint')).toContainText('my-project, Running for');
-    await expect(win.outputOf('npm run build')).toContainText('$ npm run build');
-    await expect(win.outputOf('npm run lint')).toContainText('$ npm run lint');
+    await expect(win.arm('npm run build')).toContainText('Running for');
+    await expect(win.arm('npm run lint')).toContainText('Running for');
+    // One output: that of the chosen arm.
+    for (const command of ['npm run build', 'npm run lint']) {
+      await win.choose(command);
+      await expect(win.output()).toHaveCount(1);
+      await expect(win.outputOf(command)).toContainText(`$ ${command}`);
+    }
     await p.open();
-    await expect(p.button('Output, npm run build')).toBeVisible();
-    await expect(p.button('Cancel, npm run lint')).toBeVisible();
+    await expect(p.button('Output, npm run build')).toHaveCount(1);
+    await expect(p.button('Cancel, npm run lint')).toHaveCount(1);
     await shot('1-both-running');
     await shot('2-popover', p.page);
 
-    await win.press('Cancel job, npm run build');
+    await win.act('npm run build', 'Cancel');
     await win.answer('Cancel job');
     await expect.poll(() => stateOf(stack, 'npm run build')).toBe('cancelled');
     expect(stateOf(stack, 'npm run lint')).toBe('running');
+    await win.choose('npm run lint').catch(() => {});
     const lines = async () => (await win.outputOf('npm run lint').innerText()).split('\n').length;
     const before = await lines();
     await expect.poll(lines, { timeout: 30_000 }).toBeGreaterThan(before);
-    await expect(p.button('Cancel, npm run build')).toHaveCount(0);
+    await expect(p.arm('npm run build')).toHaveCount(0);
+    // Alone, its buttons need not say which job they are for.
+    await expect(p.button('Cancel')).toHaveCount(1);
     await shot('3-one-cancelled');
 
     // A finished job can be run again beside the live one.
@@ -65,14 +72,17 @@ test.describe('J15 a job that does not fit', () => {
     await send(stack, 'npm run build', 25);
     await expect(win.outputOf('npm run build')).toBeVisible();
     stack.jobsTake(120);
-    await win.startJob('office', project, 'npm run lint');
+    await win.startJob(project, 'npm run lint');
 
     await expect(win.says(`Job waiting on office: ${why}`)).toBeVisible();
-    await expect(win.row('npm run lint')).toContainText(`my-project, waiting: ${why}`);
-    await expect(win.button('Cancel, npm run lint')).toBeVisible();
+    await expect(win.arm('npm run lint')).toContainText('Waiting');
+    await expect(win.arm('npm run lint')).toContainText(why);
+    await expect(win.action('npm run lint', 'Cancel')).toHaveCount(1);
+    // A waiting job has no output, chosen or not.
+    await win.choose('npm run lint');
     await expect(win.outputOf('npm run lint')).toHaveCount(0);
     await p.open();
-    await expect(p.text(`my-project, waiting: ${why}`)).toBeVisible();
+    await expect(p.arm('npm run lint')).toContainText(why);
     await shot('1-waiting');
     await shot('2-popover', p.page);
     await win.openTab('Jobs');
@@ -80,9 +90,9 @@ test.describe('J15 a job that does not fit', () => {
     await shot('3-jobs-tab');
     await win.openTab('Overview');
 
-    await expect(win.row('npm run lint')).toContainText('my-project, Running for', { timeout: 60_000 });
-    await expect(win.outputOf('npm run lint').or(win.output())).toContainText('$ npm run lint');
-    await expect(p.text(/my-project, waiting/)).toHaveCount(0);
+    await expect(win.arm('npm run lint')).toContainText('Running for', { timeout: 60_000 });
+    await expect(win.outputOf('npm run lint')).toContainText('$ npm run lint');
+    await expect(p.text(why)).toHaveCount(0);
     expect(stateOf(stack, 'npm run build')).toBe('succeeded');
     await shot('4-started');
   });
@@ -100,15 +110,15 @@ test.describe('J16 cancel a waiting job', () => {
 
   test('from the window', async ({ win, stack, shot }) => {
     await oneRunningOneWaiting(win, stack);
-    await win.press('Cancel, npm run lint');
+    await win.act('npm run lint', 'Cancel');
     await expect(win.dialog('Cancel this job?')).toContainText(words);
     await shot('1-window-asks');
     await win.answer('Keep running');
     expect(stateOf(stack, 'npm run lint')).toBe('waiting');
-    await win.press('Cancel, npm run lint');
+    await win.act('npm run lint', 'Cancel');
     await win.answer('Cancel job');
     await expect.poll(() => stateOf(stack, 'npm run lint')).toBe('cancelled');
-    await expect(win.button('Cancel, npm run lint')).toHaveCount(0);
+    await expect(win.arm('npm run lint')).toHaveCount(0);
     expect(stateOf(stack, 'npm run build')).toBe('running');
     await shot('2-window-cancelled');
   });
@@ -116,15 +126,15 @@ test.describe('J16 cancel a waiting job', () => {
   test('from the popover', async ({ win, popover: p, stack, shot }) => {
     await oneRunningOneWaiting(win, stack);
     await p.open();
-    await p.press('Cancel, npm run lint');
+    await p.act('npm run lint', 'Cancel');
     await expect(p.text(`Cancel this job? ${words}`)).toBeVisible();
     await shot('3-popover-asks', p.page);
     await p.press('Keep running');
     expect(stateOf(stack, 'npm run lint')).toBe('waiting');
-    await p.press('Cancel, npm run lint');
+    await p.act('npm run lint', 'Cancel');
     await p.press('Cancel job');
     await expect.poll(() => stateOf(stack, 'npm run lint')).toBe('cancelled');
-    await expect(p.button('Cancel, npm run lint')).toHaveCount(0);
+    await expect(p.arm('npm run lint')).toHaveCount(0);
     expect(stateOf(stack, 'npm run build')).toBe('running');
     await shot('4-popover-cancelled', p.page);
   });
@@ -139,16 +149,18 @@ test.describe('J17 a paused job', () => {
     await p.open();
     stack.changeMac(office, (m) => { Object.assign(m.report.jobs[0], { state: 'paused', why: reason }); });
 
-    await expect(win.row('npm run build')).toContainText(`my-project, Paused: ${reason}`, { timeout: 30_000 });
+    await expect(win.arm('npm run build')).toContainText('Paused', { timeout: 30_000 });
+    await expect(win.arm('npm run build')).toContainText(reason);
     await expect(win.output()).toContainText('installing dependencies');
-    await expect(win.button('Cancel job')).toBeEnabled();
-    await expect(p.text(`my-project, paused: ${reason}`)).toBeVisible();
+    await expect(win.action('npm run build', 'Cancel')).toBeEnabled();
+    await expect(p.arm('npm run build')).toContainText(`Paused`);
+    await expect(p.arm('npm run build')).toContainText(reason);
     await shot('1-paused');
     await shot('2-popover', p.page);
 
     stack.changeMac(office, (m) => { Object.assign(m.report.jobs[0], { state: 'running', why: '' }); });
-    await expect(win.row('npm run build')).toContainText('my-project, Running for', { timeout: 30_000 });
-    await expect(p.text(/my-project, paused/)).toHaveCount(0);
+    await expect(win.arm('npm run build')).toContainText('Running for', { timeout: 30_000 });
+    await expect(p.text(reason)).toHaveCount(0);
   });
 });
 
@@ -197,9 +209,13 @@ test.describe('J19 files of a job with its own folder', () => {
 });
 
 test.describe('J20 every screen of the queue', () => {
-  /** Two run, one of them then paused, and two wait. */
+  test.describe.configure({ timeout: 300_000 });
+
+  /** Two run, one of them then paused, and five wait: seven live jobs. */
   async function busy(stack: Stack) {
-    for (const command of ['npm run build', 'npm run lint', 'npm run types', 'npm run docs']) await send(stack, command);
+    for (const command of ['npm run build', 'npm run lint', 'npm run types', 'npm run docs', 'npm run e2e', 'npm run pack', 'npm run site']) {
+      await send(stack, command);
+    }
     stack.changeMac(office, (m) => {
       const job = m.report.jobs.find((j: FakeJob) => j.command.join(' ').includes('npm run lint'));
       Object.assign(job, { state: 'paused', why: 'memory is short, it goes on by itself' });
@@ -214,15 +230,16 @@ test.describe('J20 every screen of the queue', () => {
       await win.open();
       await p.open();
       await busy(stack);
-      await expect(p.button('and 1 more')).toBeVisible({ timeout: 30_000 });
-      await expect(p.text(/my-project, paused/)).toBeVisible();
-      await guard.check(p.page, 'popover, four jobs');
-      await p.press('Cancel, npm run types');
+      await expect(p.button('and 2 more')).toBeVisible({ timeout: 30_000 });
+      await expect(p.arm('npm run lint')).toContainText('Paused');
+      await guard.check(p.page, 'popover, seven jobs');
+      await p.act('npm run types', 'Cancel');
       await expect(p.button('Keep running')).toBeVisible();
       await guard.check(p.page, 'popover, asks to cancel a waiting job');
       await p.press('Keep running');
-      await p.press('and 1 more');
+      await p.press('and 2 more');
       await expect(win.tab('Jobs')).toHaveAttribute('aria-pressed', 'true');
+      console.log(`screens checked: ${guard.seen.length}, findings: ${guard.found.length}`);
       expect(guard.found, guard.found.join('\n')).toEqual([]);
     });
   }
@@ -231,15 +248,15 @@ test.describe('J20 every screen of the queue', () => {
     test.describe(`window ${width}x${height}`, () => {
       test.use({ viewport: { width, height } });
 
-      test('cards, waiting lines, the table and the dialogs', async ({ win, page, stack, shot }) => {
+      test('arms, the table and the dialogs', async ({ win, page, stack, shot }) => {
         const guard = new Guard();
         await win.open();
         await busy(stack);
-        await expect(win.button('Cancel, npm run docs')).toBeVisible({ timeout: 30_000 });
-        await expect(win.row('npm run lint')).toContainText('Paused');
-        await guard.check(page, 'overview, several jobs');
+        await expect(win.arm('npm run site')).toBeVisible({ timeout: 30_000 });
+        await expect(win.arm('npm run lint')).toContainText('Paused');
+        await guard.check(page, 'overview, seven jobs');
         await shot(`${width}-overview`);
-        await win.press('Cancel, npm run types');
+        await win.act('npm run types', 'Cancel');
         await guard.check(page, 'dialog, cancel a waiting job');
         await win.answer('Keep running');
         await win.openTab('Jobs');
@@ -248,9 +265,11 @@ test.describe('J20 every screen of the queue', () => {
         await shot(`${width}-jobs`);
         await win.picks('npm run lint').click();
         await guard.check(page, 'jobs, a paused job chosen');
+        await win.openTab('Overview');
         await win.press('New job');
         await win.fill('Project folder', project);
-        await win.fill('Command', 'npm run e2e');
+        await win.fill('Command', 'npm run last');
+        await guard.check(page, 'new job under seven jobs');
         await win.answer('Start job');
         await expect(win.says(/^Job waiting on office:/)).toBeVisible();
         await guard.check(page, 'toast, a job waits');

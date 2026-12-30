@@ -147,7 +147,7 @@ test.describe('J12 ending maintenance on a lid that is open by then', () => {
     expect((await sent).confirmed).toBe(true);
     await expect.poll(() => mode(stack)).toBe('stopped');
     screen.thaw();
-    await expect(win.mac('office')).toHaveAccessibleName('office stopped');
+    await expect(win.mac('office')).toHaveAccessibleName(win.macIs('office', 'Stopped'));
     await shot('2-window-ended');
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
@@ -178,7 +178,8 @@ test.describe('J12 ending maintenance on a lid that is open by then', () => {
     expect((await sent).confirmed).toBe(true);
     await expect.poll(() => mode(stack)).toBe('stopped');
     screen.thaw();
-    await expect(p.mac('office')).toHaveAccessibleName(/ stopped$/);
+    await expect(p.text(/^Lid open\. Its owner may be using it\./)).toBeVisible();
+    await expect(p.button('End maintenance')).toHaveCount(0);
     await p.page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 });
@@ -193,7 +194,9 @@ test.describe('J13 a pause and stopped software at once', () => {
     await expect(banners).toHaveText([/^Maintenance until \d\d:\d\d/, /^OrbStack is not running on office/], { timeout: 30_000 });
     await shot('1-both-banners');
     await p.open();
-    await expect(p.mac('office')).toHaveAccessibleName(/^office Guard paused until \d\d:\d\d maintenance$/);
+    await expect(p.title('office')).toBeVisible();
+    await expect(p.text(/^Maintenance$/)).toBeVisible();
+    await expect(p.text(/^Guard paused until \d\d:\d\d\. /)).toBeVisible();
     await expect(p.text('OrbStack is not running. Jobs that need it will fail.')).toBeVisible();
     await shot('2-popover', p.page);
   });

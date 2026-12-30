@@ -1,32 +1,36 @@
 // The window, by role and accessible name. A button that repeats in a list
 // says its row in its name ("Check now, OrbStack", "Sign in, office").
 //
-// The rows themselves have no accessible name, so to read what a row says,
-// row() finds the innermost box that holds both its title and a button.
+// The rows of Extensions and of the Claude page have no accessible name of
+// their own, so to read what one says, row() finds the innermost box that holds
+// both its title and a button.
 import type { Locator, Page } from '@playwright/test';
+import { Rows } from './rows';
 
-export class WindowScreen {
-  constructor(readonly page: Page, private url: string) {}
+type TabName = 'Overview' | 'Jobs' | 'Extensions' | 'Settings';
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export class WindowScreen extends Rows {
+  constructor(page: Page, private url: string) {
+    super(page);
+  }
 
   open = () => this.page.goto(`${this.url}/`);
   reload = () => this.page.reload();
 
   main = () => this.page.getByRole('main');
   nav = () => this.page.getByRole('navigation', { name: 'Macs' });
-  /** A Mac in the side bar; its name ends with the mode. */
-  mac = (name: string) => this.nav().getByRole('button', { name: new RegExp(`^${name} `) });
+  /** A Mac in the side bar: its name, then how it is. */
+  mac = (name: string) => this.nav().getByRole('button', { name: new RegExp(`^${name} ?[A-Z]`) });
+  /** The same, in this mode: "office Maintenance". */
+  macIs = (name: string, label: string) => new RegExp(`^${name} ?${label}$`);
   pickMac = (name: string) => this.mac(name).click();
-  /** The title of the page; a Mac's name is also a group title in its Settings. */
-  title = (name: string) => this.page.getByRole('heading', { name, exact: true, level: 1 });
-  heading = (name: string) => this.page.getByRole('heading', { name, exact: true });
-  tab = (name: 'Overview' | 'Jobs' | 'Extensions' | 'Settings') => this.main().getByRole('button', { name, exact: true });
-  openTab = (name: 'Overview' | 'Jobs' | 'Extensions' | 'Settings') => this.tab(name).click();
+  tab = (name: TabName) => this.main().getByRole('button', { name, exact: true });
+  openTab = (name: TabName) => this.tab(name).click();
 
-  button = (name: string) => this.page.getByRole('button', { name, exact: true });
-  press = (name: string) => this.button(name).click();
-  text = (text: string | RegExp) => this.page.getByText(text);
   /** The toast or the banner that says this. */
   says = (text: string | RegExp) => this.page.getByRole('status').filter({ hasText: text });
+  banners = () => this.main().getByRole('status');
   alert = () => this.page.getByRole('alert');
 
   dialog = (title?: string) => this.page.getByRole('dialog', title ? { name: title } : {});
@@ -42,12 +46,14 @@ export class WindowScreen {
   addMac = () => this.nav().getByRole('button', { name: 'Add a Mac' }).click();
   claudePage = () => this.nav().getByRole('button', { name: /^Claude and MCP/ }).click();
 
-  /** The finished or running job on screen. */
+  /** The output on screen: that of the chosen job. */
   output = () => this.page.getByRole('log');
-  /** The output of one job's card, when there are several. */
-  outputOf = (command: string) => this.page.getByRole('log', { name: command, exact: true });
-  jobRow = (command: string) => this.main().getByRole('row').filter({ hasText: command });
-  /** The button of a job in the table; pressed for the job on screen. */
+  /** The output of one job, named by its command. */
+  outputOf = (command: string) => this.page.getByRole('log', { name: new RegExp(`^(Output of )?${escaped(command)}$`) });
+  /** The box with a job's output and what can be done once it is over. */
+  card = (command: string) => this.main().locator('section').filter({ has: this.page.getByRole('heading', { name: new RegExp(`^(Output of )?${escaped(command)}$`) }) }).last();
+  /** A job in the table of the Jobs tab. */
+  jobRow = (command: string) => this.main().getByRole('row').filter({ has: this.page.getByRole('button', { name: command, exact: true }) });
   picks = (command: string) => this.jobRow(command).getByRole('button', { name: command, exact: true });
 
   row = (title: string): Locator =>
@@ -57,14 +63,15 @@ export class WindowScreen {
       .filter({ has: this.page.getByRole('button') })
       .last();
 
-  /** The card of a job: the box headed by its command. */
-  card = (command: string) => this.main().locator('section').filter({ has: this.page.getByRole('heading', { name: command, exact: true }) });
-
   toggle = (name: string) => this.page.getByRole('switch', { name });
   steps = () => this.page.getByRole('listitem');
   checkbox = (name: string | RegExp) => this.page.getByRole('checkbox', { name });
 
-  async startJob(mac: string, folder: string, command: string) {
+  /** The line of numbers at the foot of the Overview, which opens the charts. */
+  numbers = () => this.main().getByRole('button', { name: /^CPU / });
+  chart = (of: 'CPU' | 'Memory') => this.page.getByRole('img', { name: `${of}, last 10 minutes` });
+
+  async startJob(folder: string, command: string) {
     await this.press('New job');
     await this.type('Project folder', folder);
     await this.type('Command', command);

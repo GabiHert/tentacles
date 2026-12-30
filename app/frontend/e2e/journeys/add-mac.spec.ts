@@ -54,11 +54,14 @@ test.describe('J3 add a Mac', () => {
 
     await win.press('Done');
     await expect(win.mac('garage')).toBeVisible();
-    await expect(win.heading('garage')).toBeVisible();
-    await expect(win.mac('garage')).toHaveAccessibleName('garage maintenance');
+    await expect(win.title('garage')).toBeVisible();
+    await expect(win.mac('garage')).toHaveAccessibleName(win.macIs('garage', 'Maintenance'));
     expect(stack.read('.config', 'tentacles', 'macs.json')).toContain('jobs@garage-mac.local');
     await shot('7-in-the-list');
     await win.reload();
     await expect(win.mac('garage')).toBeVisible();
+    await win.pickMac('garage');
+    await win.openTab('Settings');
+    await expect(win.text('jobs@garage-mac.local', )).toBeVisible();
   });
 });

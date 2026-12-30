@@ -36,16 +36,16 @@ test.describe('J9 corrections', () => {
     stack.jobsTake(12);
     await p.open();
     await start(stack, 'npm test');
-    await p.press('Cancel');
+    await p.act('npm test', 'Cancel');
     const question = p.text('Cancel this job? Its output is kept.');
     await expect(question).toBeVisible();
-    await expect(p.text(/^my-project, succeeded in/)).toBeVisible({ timeout: 30_000 });
+    await expect(p.arm('npm test')).toContainText('Succeeded', { timeout: 30_000 });
     await expect(question).toHaveCount(0);
     await shot('1-job-ended', p.page);
 
     stack.jobsTake(120);
     await start(stack, 'npm run build');
-    await expect(p.text(/^my-project, running for/)).toBeVisible();
+    await expect(p.arm('npm run build')).toContainText('Running for');
     await shot('2-next-job', p.page);
     await expect(question).toHaveCount(0);
   });
@@ -53,11 +53,10 @@ test.describe('J9 corrections', () => {
   test('with two Macs a failed action shows its message and keeps it', async ({ popover: p, stack, shot }) => {
     expect((await stack.call('removeMac', { mac: 'bedroom' })).status).toBe(200);
     // The app gives the popover the height it asks for.
-    p.page.on('request', (r) => {
-      if (r.url().endsWith('/api/popoverHeight')) void p.page.setViewportSize({ width: 400, height: r.postDataJSON().height });
-    });
+    p.followHeight();
     await p.open();
-    await expect(p.summary('1 of 2 Macs working')).toBeVisible();
+    await expect(p.title('office')).toBeVisible();
+    await expect(p.mac('studio')).toBeVisible();
     await expect(p.button('Pause for 1 hour')).toBeVisible();
     stack.changeMac('office-mac.local', (m) => { m.down = true; });
     await p.press('Pause for 1 hour');

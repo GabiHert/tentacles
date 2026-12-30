@@ -22,11 +22,15 @@ test.describe('J21 a container job beside a plain one', () => {
     await win.open();
     await send(stack, 'npm run e2e', { image: 'node:22' }, 25);
     await send(stack, 'npm run lint', {}, 25);
-    await expect(win.row('npm run e2e')).toContainText('my-project, node:22, Running for');
-    await expect(win.row('npm run lint')).toContainText('my-project, Running for');
+    await expect(win.arm('npm run e2e')).toContainText('my-project, node:22');
+    await expect(win.arm('npm run e2e')).toContainText('Running for');
+    await expect(win.arm('npm run lint')).toContainText('my-project');
+    await expect(win.arm('npm run lint')).not.toContainText('node:22');
+    await expect(win.arm('npm run lint')).toContainText('Running for');
     await p.open();
-    await expect(p.text('my-project, node:22, running for less than a minute')).toBeVisible();
-    await expect(p.text('my-project, running for less than a minute')).toBeVisible();
+    await expect(p.arm('npm run e2e')).toContainText('my-project, node:22');
+    await expect(p.arm('npm run e2e')).toContainText('Running for less than a minute');
+    await expect(p.arm('npm run lint')).toContainText('Running for less than a minute');
     await shot('1-both-running');
     await shot('2-popover', p.page);
 
@@ -46,7 +50,8 @@ test.describe('J22 Run again of a container job', () => {
   test('keeps its image, memory and keep', async ({ win, page, stack, shot }) => {
     await win.open();
     await send(stack, 'npm run pack', { image: 'node:22', memoryGB: 3, keep: true }, 4);
-    await expect(win.row('npm run pack')).toContainText('my-project, node:22, Succeeded in', { timeout: 40_000 });
+    await expect(win.arm('npm run pack')).toContainText('Succeeded', { timeout: 40_000 });
+    await expect(win.arm('npm run pack')).toContainText('my-project, node:22');
 
     stack.jobsTake(120);
     await win.press('Run again');
@@ -79,7 +84,7 @@ test.describe('J23 a container job on a Mac without the extension', () => {
   test('says what to add, and copies nothing', async ({ win, stack, shot }) => {
     await win.open();
     await send(stack, 'npm run pack', { image: 'node:22' }, 4);
-    await expect(win.row('npm run pack')).toContainText('Succeeded', { timeout: 40_000 });
+    await expect(win.arm('npm run pack')).toContainText('Succeeded', { timeout: 40_000 });
     stack.changeMac(office, (m) => { m.report.extensions = []; m.fail = { reserve: says }; });
     const copies = () => stack.read('fakemac', 'calls').split('\n').filter((l) => l.startsWith('rsync ')).length;
     const before = copies();
@@ -115,41 +120,38 @@ async function clearOf(name: Locator, buttons: Locator[], inside: { right: numbe
 const rightOf = async (of: Locator) => { const b = (await of.boundingBox())!; return { right: b.x + b.width }; };
 
 test.describe('J24 a long image name', () => {
+  const short = long.slice(long.lastIndexOf('/') + 1);
+
   for (const [width, height] of [[1180, 840], [820, 560]] as const) {
     test.describe(`window ${width}x${height}`, () => {
       test.use({ viewport: { width, height } });
 
-      test('leaves the buttons where they are', async ({ win, page, stack, shot }) => {
+      test('leaves the buttons where they are, and is whole on hover', async ({ win, page, stack, shot }) => {
         const guard = new Guard();
         await win.open();
         await send(stack, 'npm run short');
         await send(stack, 'npm run long', { image: long });
-        stack.changeMac(office, (m) => { m.slots = 2; });
-        await send(stack, 'npm run waits', { image: long });
-        const card = (command: string) => win.card(command);
-        await expect(card('npm run long')).toBeVisible();
-        const name = card('npm run long').getByTitle(long);
-        await expect(name).toHaveText(long.slice(long.lastIndexOf('/') + 1));
-        await card('npm run long').scrollIntoViewIfNeeded();
+        await expect(win.arm('npm run long')).toBeVisible();
         await shot(`${width}-overview`);
-        const cancel = (command: string) => card(command).getByRole('button', { name: `Cancel job, ${command}` });
-        await clearOf(name, [cancel('npm run long')], await rightOf(card('npm run long')));
-        expect.soft(await column(cancel('npm run long'), card('npm run long')), 'Cancel job keeps its column')
-          .toBe(await column(cancel('npm run short'), card('npm run short')));
-
-        const waiting = win.row('npm run waits');
-        const line = win.button('Cancel, npm run waits');
-        await clearOf(waiting.getByTitle(long), [line], await rightOf(waiting));
+        await win.choose('npm run long');
+        const inside = await rightOf(win.arm('npm run long'));
+        await clearOf(win.arm('npm run long').getByText(short).first(), [win.action('npm run long', 'Cancel'), win.action('npm run long', 'Output')], inside);
+        const x = async (command: string) => Math.round((await win.action(command, 'Output').boundingBox())!.x);
+        await win.choose('npm run short');
+        const plain = await x('npm run short');
+        await win.choose('npm run long');
+        expect.soft(await x('npm run long'), 'Output keeps its column').toBe(plain);
+        expect.soft(await win.arm('npm run long').getByTitle(long).count(), 'the full name is a title on the Overview').toBeGreaterThan(0);
         await guard.check(page, 'overview, long image');
 
-        // The dialog of Run again names it too.
-        await win.press('Cancel job, npm run long');
+        // The card of the Jobs tab and the form of Run again name it too.
+        await win.act('npm run long', 'Cancel');
         await win.answer('Cancel job');
         await win.openTab('Jobs');
         await win.picks('npm run long').click();
-        await expect(win.button('Run again')).toBeVisible();
-        const shown = win.card('npm run long');
-        await clearOf(shown.getByTitle(long), [win.button('Run again'), win.button('Bring files back')], await rightOf(shown));
+        const card = win.card('npm run long');
+        await expect(card.getByTitle(long)).toHaveText(short);
+        await clearOf(card.getByTitle(long), [win.button('Run again'), win.button('Bring files back')], await rightOf(card));
         await shot(`${width}-jobs`);
         await win.press('Run again');
         await clearOf(win.dialog().getByTitle(long), [], await rightOf(win.dialog()));
@@ -165,19 +167,22 @@ test.describe('J24 a long image name', () => {
     await p.open();
     await send(stack, 'npm run short');
     await send(stack, 'npm run long', { image: long });
-    const name = p.page.getByTitle(long);
-    await expect(name).toBeVisible();
+    await expect(p.arm('npm run long')).toBeVisible();
     await shot('popover', p.page);
-    const output = (command: string) => p.button(`Output, ${command}`);
-    await clearOf(name, [output('npm run long'), p.button('Cancel, npm run long')], { right: 400 });
-    const x = async (command: string) => Math.round((await output(command).boundingBox())!.x);
-    expect.soft(await x('npm run long'), 'Output sits as on a plain row').toBe(await x('npm run short'));
+    await p.choose('npm run long');
+    await clearOf(p.arm('npm run long').getByText(short).first(), [p.action('npm run long', 'Output'), p.action('npm run long', 'Cancel')], { right: 400 });
+    const x = async (command: string) => Math.round((await p.action(command, 'Output').boundingBox())!.x);
+    const chosen = await x('npm run long');
+    await p.choose('npm run short');
+    expect.soft(chosen, 'Output keeps its column').toBe(await x('npm run short'));
+    expect.soft(await p.arm('npm run long').getByTitle(long).count(), 'the full name is a title in the popover').toBeGreaterThan(0);
     await guard.check(p.page, 'popover, long image');
     expect(guard.found, guard.found.join('\n')).toEqual([]);
   });
 });
 
 test.describe('J25 the seeded queue, with its container job', () => {
+  test.describe.configure({ timeout: 240_000 });
   test.use({ seededQueue: true });
 
   for (const [width, height] of [[1180, 840], [820, 560]] as const) {
@@ -186,11 +191,13 @@ test.describe('J25 the seeded queue, with its container job', () => {
       await page.setViewportSize({ width, height });
       await p.page.setViewportSize({ width: 400, height: width === 1180 ? 640 : 420 });
       await win.open();
-      await expect(win.row('npm run build')).toContainText('my-project, node:22, Running for 3 min');
+      await expect(win.arm('npm run build')).toContainText('my-project, node:22');
+      await expect(win.arm('npm run build')).toContainText('Running for 3 min');
       await guard.check(page, 'seeded overview');
       await shot(`${width}-overview`);
       await p.open();
-      await expect(p.text('my-project, node:22, running for 3 min')).toBeVisible();
+      await expect(p.arm('npm run build')).toContainText('my-project, node:22');
+      await expect(p.arm('npm run build')).toContainText('Running for 3 min');
       await guard.check(p.page, 'seeded popover');
       await win.openTab('Jobs');
       await win.picks('npm run build').click();

@@ -5,12 +5,12 @@ import { Guard } from '../guardrails';
 
 const project = '~/Code/my-project';
 
-/** The modes the seeded Macs do not show. */
-const conditions: [string, string, (mac: any) => void][] = [
-  ['unprotected', 'unprotected', (m) => { m.report.status = null; }],
-  ['needs update', 'outdated', (m) => { m.too_old = true; }],
-  ['key changed', 'key changed', (m) => { m.too_old = false; m.key_changed = true; }],
-  ['charger out', 'charger', (m) => {
+/** The modes the seeded Macs do not show: the word in the side bar, and what the popover says. */
+const conditions: [string, string, RegExp, (mac: any) => void][] = [
+  ['unprotected', 'Unprotected', /^Unprotected$/, (m) => { m.report.status = null; }],
+  ['needs update', 'Needs update', /^Needs update$/, (m) => { m.too_old = true; }],
+  ['key changed', 'Key changed', /^Key changed$/, (m) => { m.too_old = false; m.key_changed = true; }],
+  ['charger out', 'Stopped', /^Charger disconnected\. /, (m) => {
     m.key_changed = false;
     Object.assign(m.report.status ??= {}, { mode: 'stopped', lid_closed: true, on_ac: false });
   }],
@@ -26,7 +26,7 @@ function report(guard: Guard) {
 async function popover(p: import('../catalog/popover').PopoverScreen, stack: Stack, guard: Guard) {
   const check = (name: string) => guard.check(p.page, `popover ${name}`);
   await p.open();
-  await expect(p.summary('1 of 3 Macs working')).toBeVisible();
+  await expect(p.title('office')).toBeVisible();
   await check('office open');
   await p.pick('bedroom');
   await expect(p.button('Try again')).toBeVisible();
@@ -34,7 +34,7 @@ async function popover(p: import('../catalog/popover').PopoverScreen, stack: Sta
   await p.pick('studio');
   await check('stopped, lid open');
   await p.press('Pause for 1 hour');
-  await expect(p.mac('studio')).toHaveAccessibleName(/ maintenance$/);
+  await expect(p.text(/^Maintenance$/)).toBeVisible();
   await check('maintenance');
   await p.press('End maintenance');
   await check('asks to end maintenance');
@@ -42,23 +42,29 @@ async function popover(p: import('../catalog/popover').PopoverScreen, stack: Sta
   stack.jobsTake(120);
   expect((await stack.call('startJob', { mac: 'office', folder: project, command: 'npm test' })).status).toBe(200);
   await p.pick('office');
-  await expect(p.button('Cancel')).toBeVisible();
+  await expect(p.arm('npm test')).toBeVisible();
   await check('running job');
-  await p.press('Cancel');
+  await p.choose('npm test');
+  await check('chosen job');
+  await p.action('npm test', 'Cancel').click();
+  await expect(p.button('Keep running')).toBeVisible();
   await check('asks to cancel');
   await p.press('Keep running');
-  for (const [name, , change] of conditions) {
+  for (const [name, , said, change] of conditions) {
     stack.changeMac('office-mac.local', change);
-    await expect(p.mac('office')).toContainText(name === 'charger out' ? 'Charger disconnected' : name, { timeout: 30_000 });
+    await expect(p.text(said)).toBeVisible({ timeout: 30_000 });
     await check(name);
   }
   for (const mac of ['office', 'studio', 'bedroom']) expect((await stack.call('removeMac', { mac })).status).toBe(200);
   await expect(p.button('Add a Mac')).toBeVisible();
-  await expect(p.summary('No Macs yet')).toBeVisible();
+  await expect(p.heading('No Macs yet')).toBeVisible();
   await check('empty');
 }
 
 test.describe('J8 every screen', () => {
+  // Every screen is checked twice, in light and in dark.
+  test.describe.configure({ timeout: 360_000 });
+
   for (const height of [640, 420]) {
     test(`popover, ${height} high`, async ({ popover: p, stack }) => {
       const guard = new Guard();
@@ -82,8 +88,12 @@ test.describe('J8 every screen', () => {
           await expect(win.dialog()).toHaveCount(0);
         };
         await win.open();
-        await expect(win.heading('office')).toBeVisible();
+        await expect(win.title('office')).toBeVisible();
         await check('office overview');
+        await win.numbers().click();
+        await expect(win.chart('CPU')).toBeVisible();
+        await check('office overview, more numbers');
+        await win.numbers().click();
         await win.press('New job');
         await dialog('new job');
         await win.openTab('Jobs');
@@ -119,14 +129,14 @@ test.describe('J8 every screen', () => {
 
         stack.jobsTake(120);
         await win.pickMac('office');
-        await win.startJob('office', project, 'npm test');
+        await win.startJob(project, 'npm test');
         await expect(win.says('Job started on office')).toBeVisible();
         await check('running job with a toast');
-        await win.press('Cancel job');
+        await win.act('npm test', 'Cancel');
         await dialog('cancel job', 'Keep running');
-        for (const [name, label, change] of conditions) {
+        for (const [name, label, , change] of conditions) {
           stack.changeMac('office-mac.local', change);
-          await expect(win.mac('office')).toContainText(label === 'outdated' ? 'needs update' : label === 'charger' ? 'stopped' : label, { timeout: 30_000 });
+          await expect(win.mac('office')).toContainText(label, { timeout: 30_000 });
           await check(`office ${name}`);
         }
         report(guard);
