@@ -2,8 +2,9 @@ import { useEffect, useRef, type ReactNode } from 'react';
 
 const reachable = 'button:not(:disabled), input:not(:disabled), [tabindex="0"]';
 
-/** A modal box: holds focus, closes on Escape and gives focus back. */
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** A modal box: holds focus, closes on Escape and gives focus back. `inline`
+ *  is part of the page instead, and lets the focus go. */
+export function Dialog({ title, onClose, inline, children }: { title: string; onClose: () => void; inline?: boolean; children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -17,7 +18,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         e.preventDefault();
         close.current();
       }
-      if (e.key !== 'Tab') return;
+      if (e.key !== 'Tab' || inline) return;
       const all = inside();
       const first = all[0];
       const last = all[all.length - 1];
@@ -35,12 +36,11 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     };
   }, []);
 
-  return (
-    <div className="veil">
-      <section className="dialog" role="dialog" aria-modal="true" aria-label={title} ref={box}>
-        <h2>{title}</h2>
-        {children}
-      </section>
-    </div>
+  const body = (
+    <section className={inline ? 'dialog inline' : 'dialog'} role="dialog" aria-modal={inline ? undefined : true} aria-label={title} ref={box}>
+      <h2>{title}</h2>
+      {children}
+    </section>
   );
+  return inline ? body : <div className="veil">{body}</div>;
 }

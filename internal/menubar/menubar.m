@@ -41,41 +41,46 @@ static WKWebView *findWebView(NSView *v) {
 	return nil;
 }
 
-// The octopus of the design, in its 392 by 372 box, as a template image so
-// macOS colors it for light, dark and highlighted menu bars.
+// The octopus, on its grid of 16, as a template image so macOS colors it for
+// light, dark and highlighted menu bars. app/frontend/src/shared/Octo.tsx has
+// the same drawing.
 static void drawOctopus(NSRect r) {
 	NSAffineTransform *t = [NSAffineTransform transform];
 	[t translateXBy:r.origin.x yBy:r.origin.y + r.size.height];
-	[t scaleXBy:r.size.width / 392 yBy:-r.size.height / 372];
-	[t translateXBy:-60 yBy:-76];
+	[t scaleXBy:r.size.width / 16 yBy:-r.size.height / 16];
 	[NSGraphicsContext saveGraphicsState];
 	[t concat];
 	[NSColor.blackColor set];
-	NSBezierPath *arms = [NSBezierPath bezierPath];
-	arms.lineWidth = 38;
-	arms.lineCapStyle = NSLineCapStyleRound;
-	const CGFloat a[8][8] = {
-		{190, 268, 150, 330, 84, 318, 84, 262}, {84, 262, 84, 236, 92, 222, 92, 204},
-		{322, 268, 362, 330, 428, 318, 428, 262}, {428, 262, 428, 236, 420, 222, 420, 204},
-		{206, 290, 196, 372, 150, 392, 112, 372}, {306, 290, 316, 372, 362, 392, 400, 372},
-		{236, 296, 238, 360, 226, 398, 196, 424}, {276, 296, 274, 360, 286, 398, 316, 424}};
-	for (int i = 0; i < 8; i++) {
-		[arms moveToPoint:NSMakePoint(a[i][0], a[i][1])];
-		[arms curveToPoint:NSMakePoint(a[i][6], a[i][7])
-		     controlPoint1:NSMakePoint(a[i][2], a[i][3])
-		     controlPoint2:NSMakePoint(a[i][4], a[i][5])];
-	}
-	[arms stroke];
-	NSBezierPath *head = [NSBezierPath bezierPath];
-	[head moveToPoint:NSMakePoint(256, 92)];
-	[head curveToPoint:NSMakePoint(370, 206) controlPoint1:NSMakePoint(334, 92) controlPoint2:NSMakePoint(370, 146)];
-	[head curveToPoint:NSMakePoint(256, 316) controlPoint1:NSMakePoint(370, 262) controlPoint2:NSMakePoint(338, 316)];
-	[head curveToPoint:NSMakePoint(142, 206) controlPoint1:NSMakePoint(174, 316) controlPoint2:NSMakePoint(142, 262)];
-	[head curveToPoint:NSMakePoint(256, 92) controlPoint1:NSMakePoint(142, 146) controlPoint2:NSMakePoint(178, 92)];
-	[head fill];
-	NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationClear;
-	[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(188, 194, 52, 52)] fill];
-	[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(272, 194, 52, 52)] fill];
+	// Each line ends at a point without a coordinate.
+	const CGFloat end = -1;
+	const CGFloat arms[] = {4.2, 8, 4.2, 9.8, 2.4, 11.6, 1, 11.6, 1, 9.8, end, 11.8, 8, 11.8, 9.8, 13.6, 11.6, 15, 11.6, 15, 9.8, end,
+		6.5, 8.5, 6.5, 12, 4.3, 14.2, 3, 14.2, end, 9.5, 8.5, 9.5, 12, 11.7, 14.2, 13, 14.2, end};
+	const CGFloat head[] = {5.5, 0.5, 10.5, 0.5, 13.5, 3.5, 13.5, 7, 11.5, 9, 4.5, 9, 2.5, 7, 2.5, 3.5, end,
+		3.5, 6, 3.5, 7, 5.5, 7, 5.5, 6, end, 10.5, 6, 10.5, 7, 12.5, 7, 12.5, 6, end};
+	NSBezierPath *(^path)(const CGFloat *, int, BOOL) = ^(const CGFloat *p, int n, BOOL closed) {
+		NSBezierPath *b = [NSBezierPath bezierPath];
+		BOOL first = YES;
+		for (int i = 0; i < n;) {
+			if (p[i] == end) {
+				if (closed) [b closePath];
+				first = YES;
+				i++;
+				continue;
+			}
+			NSPoint at = NSMakePoint(p[i], p[i + 1]);
+			if (first) [b moveToPoint:at];
+			else [b lineToPoint:at];
+			first = NO;
+			i += 2;
+		}
+		return b;
+	};
+	NSBezierPath *a = path(arms, sizeof arms / sizeof *arms, NO);
+	a.lineWidth = 1.3;
+	[a stroke];
+	NSBezierPath *h = path(head, sizeof head / sizeof *head, YES);
+	h.windingRule = NSWindingRuleEvenOdd; // the eyes are holes
+	[h fill];
 	[NSGraphicsContext restoreGraphicsState];
 }
 
@@ -113,6 +118,13 @@ static void drawOctopus(NSRect r) {
 	for (NSWindow *w in NSApp.windows) {
 		if ([w isKindOfClass:NSClassFromString(@"WailsWindow")]) self.window = w;
 	}
+	// The title bar is one with the page, in light and in dark. theme.css has the same colors.
+	self.window.titlebarAppearsTransparent = YES;
+	self.window.backgroundColor = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *a) {
+		BOOL dark = [[a bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+		return dark ? [NSColor colorWithSRGBRed:0x14 / 255.0 green:0x17 / 255.0 blue:0x1b / 255.0 alpha:1]
+			: [NSColor colorWithSRGBRed:0xfc / 255.0 green:0xfd / 255.0 blue:0xfe / 255.0 alpha:1];
+	}];
 	WKWebView *main = findWebView(self.window.contentView);
 	NSButton *close = [self.window standardWindowButton:NSWindowCloseButton];
 	close.target = self;
@@ -234,9 +246,9 @@ void mbStart(const char *popoverURL, int width, int height) {
 void mbSetIcon(int dimmed, int dot, int count, const char *label) {
 	NSString *say = @(label);
 	onMain(^{
-		CGFloat w = dot ? 26 : 19;
+		CGFloat w = dot ? 25 : 18;
 		NSImage *(^octopus)(void) = ^{
-			return [NSImage imageWithSize:NSMakeSize(19, 18) flipped:NO drawingHandler:^BOOL(NSRect r) { drawOctopus(r); return YES; }];
+			return [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect r) { drawOctopus(r); return YES; }];
 		};
 		NSImage *img;
 		if (dot) {
@@ -247,14 +259,14 @@ void mbSetIcon(int dimmed, int dot, int count, const char *label) {
 				[NSGraphicsContext saveGraphicsState];
 				CGContextRef c = NSGraphicsContext.currentContext.CGContext;
 				CGContextBeginTransparencyLayer(c, NULL);
-				[o drawInRect:NSMakeRect(0, 0, 19, 18)];
+				[o drawInRect:NSMakeRect(0, 0, 18, 18)];
 				BOOL dark = [[b.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
 				[(dark ? NSColor.whiteColor : NSColor.blackColor) set];
-				NSRectFillUsingOperation(NSMakeRect(0, 0, 19, 18), NSCompositingOperationSourceIn);
+				NSRectFillUsingOperation(NSMakeRect(0, 0, 18, 18), NSCompositingOperationSourceIn);
 				CGContextEndTransparencyLayer(c);
 				[NSGraphicsContext restoreGraphicsState];
 				[[NSColor colorWithSRGBRed:0.90 green:0.30 blue:0.20 alpha:1] set];
-				[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(20, 6, 6, 6)] fill];
+				[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(19, 6, 6, 6)] fill];
 				return YES;
 			}];
 		} else {

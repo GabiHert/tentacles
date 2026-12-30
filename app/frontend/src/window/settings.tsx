@@ -57,7 +57,7 @@ function Row({ title, text, warn, children }: { title: string; text: string; war
     <div className="set-row">
       <div>
         <div>{title}</div>
-        <div><span className={warn ? 'c-amber' : undefined}>{text}</span></div>
+        <div><span className={warn ? 'c-warn' : undefined}>{text}</span></div>
       </div>
       {children}
     </div>
@@ -78,7 +78,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
       <h2>{title}</h2>
-      <div className="card">{children}</div>
+      {children}
     </section>
   );
 }
@@ -104,6 +104,7 @@ export function Settings(props: Props) {
         </Row>
       </Group>
       <Group title={mac.alias}>
+        <Row title="Address" text={`${mac.user}@${mac.address}`} />
         <Row title="Remove from the list" text="Nothing is deleted on that Mac">
           <button type="button" className="btn" onClick={remove}>Remove</button>
         </Row>

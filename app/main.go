@@ -111,11 +111,9 @@ func run() error {
 	menubar.Install(a.event)
 	return wails.Run(&options.App{
 		Title: title, Width: windowWidth, Height: windowHeight, MinWidth: 820, MinHeight: 560,
-		StartHidden:      true,
-		BackgroundColour: options.NewRGB(0x0E, 0x15, 0x33),
-		Menu:             a.menu(),
+		StartHidden: true,
+		Menu:        a.menu(),
 		Mac: &mac.Options{
-			Appearance: mac.NSAppearanceNameDarkAqua,
 			// WebKit's Tab key skips buttons unless told otherwise.
 			Preferences: &mac.Preferences{TabFocusesLinks: mac.Enabled},
 		},

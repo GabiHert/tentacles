@@ -94,14 +94,14 @@ export function ClaudePage({ state, actions }: { state: State; actions: ClaudeAc
       <div>
         <section>
           <h2>Apps on your Mac</h2>
-          <div className="card">
+          <div>
             {apps.map((app) => (
               <div className="app-row" key={app.name}>
                 <div>
                   <div>{app.name}</div>
-                  <div className={app.warn ? 'c-amber' : 'c-mute'}>{app.text}</div>
+                  <div className={app.warn ? 'c-warn' : 'c-mute'}>{app.text}</div>
                 </div>
-                <span className={app.warn ? 'c-amber' : 'c-ink'}>{app.label}</span>
+                <span className={app.warn ? 'c-warn' : 'c-ink'}>{app.label}</span>
                 {app.buttons.map((b) => (
                   <button type="button" className="btn" key={b.label} disabled={!b.go} onClick={b.go} aria-label={rowName(b.label, app.name)}>{b.label}</button>
                 ))}
@@ -112,7 +112,7 @@ export function ClaudePage({ state, actions }: { state: State; actions: ClaudeAc
         <section>
           <h2>Claude Code on your Macs</h2>
           <p>Sign in on a Mac so Claude can ask what is going on there, such as what fills its disk.</p>
-          <div className="card">
+          <div>
             {state.macs.map((mac) => {
               const row = there(mac, state.now, actions);
               return (
@@ -128,7 +128,7 @@ export function ClaudePage({ state, actions }: { state: State; actions: ClaudeAc
           </div>
         </section>
         <div className="limits">
-          <section className="card">
+          <section>
             <h2>Claude can</h2>
             <ul>
               <li>See your Macs and whether they can work</li>
@@ -137,7 +137,7 @@ export function ClaudePage({ state, actions }: { state: State; actions: ClaudeAc
               <li>Check that extensions work</li>
             </ul>
           </section>
-          <section className="card">
+          <section>
             <h2>Only you can</h2>
             <ul>
               <li>Pause or resume the guard</li>

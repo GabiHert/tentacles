@@ -139,9 +139,11 @@ interface Props {
   toast: (text: string) => void;
   /** A new job started: show it. */
   started: (job: string) => void;
+  /** A part of the page, not a box over it. */
+  inline?: boolean;
 }
 
-export function DialogView({ dialogs, state, mac, job, toast, started }: Props) {
+export function DialogView({ dialogs, state, mac, job, toast, started, inline }: Props) {
   const { dialog: d, shut, patch, run, submit } = dialogs;
   if (!d) return null;
   const v = d.values;
@@ -299,7 +301,7 @@ export function DialogView({ dialogs, state, mac, job, toast, started }: Props) 
   const error = d.error || spec.error;
   const off = spec.off || d.pending;
   return (
-    <Dialog key={d.id} title={spec.title} onClose={shut}>
+    <Dialog key={d.id} title={spec.title} onClose={shut} inline={inline}>
       <p>{spec.text}</p>
       {spec.code && <div className="code mono">{spec.code}</div>}
       {spec.fields?.map((f) => (

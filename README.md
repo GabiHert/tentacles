@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/icon.svg" width="160" alt="An octopus holding two closed MacBooks"></p>
+<p align="center"><img src="assets/icon.svg" width="160" alt="The tentacles octopus"></p>
 
 # tentacles
 

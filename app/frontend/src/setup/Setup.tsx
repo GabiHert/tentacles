@@ -49,7 +49,7 @@ function Steps({ rows }: { rows: Row[] }) {
     <ul className="steps">
       {rows.map((r) => (
         <li key={r.key} className={r.state}>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
             <path d={icons[r.state].path} />
           </svg>
           <span>
@@ -84,7 +84,7 @@ function Field({ id, label, value, hint, bad, disabled, password, change, enter 
         autoComplete="off" autoCapitalize="off" spellCheck={false}
         onChange={(e) => change(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && enter()}
       />
-      <span className={bad ? 'c-amber' : 'c-mute'}>{hint}</span>
+      <span className={bad ? 'c-warn' : 'c-mute'}>{hint}</span>
     </div>
   );
 }
@@ -273,7 +273,7 @@ export function Setup({ state, initial = {}, onLeave, onDone }: Props) {
       <div className="setup-n">Add a Mac, step {n} of 4</div>
       <div className="setup-body">
         <div className="setup-title">
-          {at === 'done' && <Octo size={84} />}
+          {at === 'done' && <Octo size={48} />}
           <h1 ref={heading} tabIndex={-1}>{title}</h1>
         </div>
         {lead && <p className="setup-lead">{lead}</p>}

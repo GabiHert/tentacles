@@ -12,8 +12,11 @@ export const liveJobs = (mac: Mac) =>
   mac.jobs.filter(isLive).sort((a, b) =>
     rank[a.state]! - rank[b.state]! || (a.state === 'waiting' ? (a.queued ?? '').localeCompare(b.queued ?? '') : 0));
 
-/** What the popover lists: three live jobs at most, else the newest job. */
-export function popoverJobs(mac: Mac): Job[] {
+/** An octopus has eight arms; the popover has room for five of them. */
+export const ARMS = { popover: 5, window: 8 };
+
+/** The jobs to draw: the live ones there is room for, else the newest job. */
+export function drawn(mac: Mac, room: number): Job[] {
   const live = liveJobs(mac);
-  return live.length ? live.slice(0, 3) : mac.jobs.slice(0, 1);
+  return live.length ? live.slice(0, room) : mac.jobs.slice(0, 1);
 }

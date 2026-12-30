@@ -7,7 +7,7 @@ import { CallContext, type Call } from '../shared/context';
 import type { DialogState } from '../window/dialogs';
 import { Window, type WindowInitial } from '../window/Window';
 import { Controls } from './controls';
-import { at, bedroom, extensions, job, jobs, office, outputs, queued, setup, state, stats, studio } from './data';
+import { at, bedroom, extensions, job, jobs, mac, office, outputs, queued, setup, state, stats, studio } from './data';
 
 export interface Scene {
   name: string;
@@ -56,9 +56,9 @@ const popovers: Scene[] = [
   pop('PopNoAnswer', popState(idle()), { open: 'bedroom' }),
   pop('PopChecking', state({ macs: [idle({ mode: 'checking' }), studio({ mode: 'checking', stats: undefined }), bedroom({ mode: 'checking' })] })),
   pop('PopNoGuard', popState(idle({ mode: 'unprotected' }))),
-  pop('PopOffline', state({ offline: true, macs: [gone('office'), gone('studio'), gone('bedroom')] }), { open: '' }),
-  pop('PopUpdate', popState(idle(), update({ state: 'new', latest: '0.5.1' })), { open: '' }),
-  pop('PopUpdating', popState(idle(), update({ state: 'downloading', latest: '0.5.1' })), { open: '' }),
+  pop('PopOffline', state({ offline: true, macs: [gone('office'), gone('studio'), gone('bedroom')] })),
+  pop('PopUpdate', popState(idle(), update({ state: 'new', latest: '0.5.1' }))),
+  pop('PopUpdating', popState(idle(), update({ state: 'downloading', latest: '0.5.1' }))),
 ];
 
 // The window.
@@ -200,7 +200,7 @@ const queueOf = (list: Job[]) => office({ jobs: list, versionState: 'current', v
 const two = queueOf([third, second, first]);
 const paused = queueOf([held, first]);
 const many = queueOf([later('w3', 'npm run lint'), later('w2', 'npm run build'), third, held, first]);
-const popQueue = (name: string, mac: ReturnType<typeof office>) => pop(name, popState(popOffice({ jobs: mac.jobs, versionState: 'current' })));
+const popQueue = (name: string, from: ReturnType<typeof office>) => pop(name, popState(popOffice({ jobs: from.jobs, versionState: 'current' })));
 
 // Container jobs: one running, one waiting with a long image name.
 const boxed = { ...first, image: 'node:22' };
@@ -212,6 +212,22 @@ const runAgain = dialog('newjob', { values: { folder: '~/code/my-project', cmd: 
 // Additions to the design: container jobs, the queue, and software the guard stopped. No board
 // to compare with.
 const stoppedOffice = office({ extensions: extensions('stopped', 'ok', 'ok', 'ok') });
+
+// More jobs than arms, long names, and one Mac in each state.
+const crowd = (n: number) => queueOf(Array.from({ length: n }, (_, i) => (
+  i < 4 ? job(`c${i}`, `make part-${i + 1}`, 'my-project', 'running', 3 * i + 1)
+  : i === 4 ? held
+  : { ...later(`c${i}`, `make part-${i + 1}`), queued: at(13, i) })));
+const longImage = 'registry.example.com/acme-team/builder-with-a-very-long-name:22.1.0-bookworm-slim';
+const long = queueOf([
+  { ...held, command: 'python train.py --config configs/baseline-with-a-long-name.yaml --epochs 20 --seed 7', image: longImage },
+  { ...first, command: 'pnpm turbo run build --filter=storefront-web --concurrency=4 --output-logs=new-only', image: longImage },
+]);
+const manyMacs = state({ macs: [
+  office({ versionState: 'current', version: '0.5.0', jobs: two.jobs }), studio(), bedroom(),
+  mac('garage', { mode: 'unprotected' }), mac('attic', { mode: 'outdated' }), mac('cellar', { mode: 'keychanged' }), mac('kitchen', { mode: 'checking' }),
+  mac('porch', { mode: 'maintenance', maintenanceUntil: at(14, 18), stats: stats(true), jobs: [first] }), mac('a-mac-with-a-name-that-is-far-too-long'),
+] });
 
 export const additions: Scene[] = [
   overview('AddedWinContainer', containers),
@@ -227,4 +243,13 @@ export const additions: Scene[] = [
   overview('AddedWinStopped', stoppedOffice),
   extTab('AddedExtStopped', stoppedOffice),
   pop('AddedPopStopped', popState(popOffice({ extensions: stoppedOffice.extensions }))),
+  overview('AddedWinEight', crowd(8)),
+  overview('AddedWinTwenty', crowd(20)),
+  jobsTab('AddedJobsTwenty', crowd(20)),
+  popQueue('AddedPopEight', crowd(8)),
+  popQueue('AddedPopTwenty', crowd(20)),
+  popQueue('AddedPopLong', long),
+  overview('AddedWinLong', long),
+  pop('AddedPopManyMacs', manyMacs),
+  win('AddedWinManyMacs', manyMacs),
 ];

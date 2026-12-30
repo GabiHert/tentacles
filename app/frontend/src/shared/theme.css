@@ -1,96 +1,130 @@
-@import '@fontsource/inter/400.css';
-@import '@fontsource/inter/600.css';
-@import '@fontsource/jetbrains-mono/400.css';
-@import '@fontsource/jetbrains-mono/500.css';
-@import '@fontsource/space-grotesk/600.css';
+/* Near black and white, with one blue for what runs. Colour never says a state
+   alone: a sign with its own shape or a word goes with it. */
+@import '@fontsource-variable/geist/wght.css';
+@import '@fontsource-variable/geist-mono/wght.css';
 
 :root {
-  --bg: #0e1533;
-  --panel: #172046;
-  --raise: #222d5a;
-  --line: #33406f;
-  --line-strong: #4a598f;
-  --edge: #6673a8;
-  --ink: #f1f3fc;
-  --mute: #b0b9da;
-  --log: #d5dbf2;
-  --coral: #ff8570;
-  --coral-over: #ff9c8b;
-  --coral-down: #e86f5b;
-  --coral-ink: #a3321c;
-  --amber: #f6cb74;
-  --dark: #0c1230;
-  --btn-over: #2d3a70;
-  --btn-down: #1b2450;
-  --row-over: #1d2750;
-  --focus: #a9c3ff;
-  --veil: rgba(5, 8, 24, 0.72);
-  --shadow: rgba(0, 0, 0, 0.45);
-  --ui: Inter, system-ui, sans-serif;
-  --head: 'Space Grotesk', system-ui, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, monospace;
-  color-scheme: dark;
+  --bg: #fcfdfe;
+  --hov: #edf0f3;
+  --hov2: #e0e5ea;
+  --ink: #14171b;
+  --mute: #5c6670;
+  --dim: #b3bcc5;
+  --edge: #7b8691;
+  --acc: #1f66c7;
+  --warn: #8a5a00;
+  --bad: #ba3126;
+  --veil: rgba(20, 23, 27, 0.28);
+  --shadow: 0 0 0 1px rgba(20, 23, 27, 0.12), 0 20px 50px rgba(20, 23, 27, 0.22);
+  --ui: 'Geist Variable', system-ui, sans-serif;
+  --mono: 'Geist Mono Variable', ui-monospace, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171b;
+    --hov: #20252b;
+    --hov2: #2b3139;
+    --ink: #edf0f3;
+    --mute: #98a1ab;
+    --dim: #48515b;
+    --edge: #76818c;
+    --acc: #86b7ff;
+    --warn: #e6b45c;
+    --bad: #ff8579;
+    --veil: rgba(5, 7, 10, 0.55);
+    --shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 20px 50px rgba(0, 0, 0, 0.6);
+  }
 }
 
-body { margin: 0; color: var(--ink); font: 400 14px/1.45 var(--ui); }
-h1, h2, h3, p { margin: 0; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 400 13px/20px var(--ui); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, ol { margin: 0; }
+h1, h2, h3 { font-weight: 600; font-size: inherit; line-height: inherit; }
 a { color: inherit; }
-button, input { font: inherit; }
-/* An unticked box is white in the design, on the dark page too. */
-input[type="checkbox"] { color-scheme: light; }
-.octo { flex-shrink: 0; }
-.octo-arms { fill: none; stroke: var(--coral); stroke-width: 34; stroke-linecap: round; }
-.octo-head { fill: var(--coral); }
-.octo-eye { fill: var(--dark); }
-.mono { font-family: var(--mono); }
+button, input { font: inherit; color: inherit; }
+.mono { font-family: var(--mono); font-size: 12px; font-variant-ligatures: none; }
+/* For VoiceOver only. */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* Buttons. The classes is-over, is-down and is-focus draw a state on the
-   control sheet. */
-.btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 14px;
-  border-radius: 9px; border: 1px solid var(--line); background: var(--raise); color: var(--ink);
-  font: 600 13px var(--ui); cursor: pointer; text-decoration: none;
-}
-.btn:hover:enabled, .btn.is-over { background: var(--btn-over); }
-.btn:active:enabled, .btn.is-down { background: var(--btn-down); }
-.btn.pri { padding: 0 16px; border-color: var(--coral); background: var(--coral); color: var(--dark); }
-.btn.pri:hover:enabled, .btn.pri.is-over { background: var(--coral-over); }
-.btn.pri:active:enabled, .btn.pri.is-down { background: var(--coral-down); }
-.btn:disabled { opacity: 0.5; cursor: default; }
-:focus-visible, .is-focus { outline: 3px solid var(--focus); outline-offset: 2px; }
+.octo { flex-shrink: 0; display: block; }
+.octo.off { color: var(--edge); }
+.sign { flex-shrink: 0; display: block; }
+.s-run { color: var(--acc); }
+.s-warn { color: var(--warn); }
+.s-bad { color: var(--bad); }
+.s-off { color: var(--edge); }
 
-.field {
-  box-sizing: border-box; width: 100%; min-height: 40px; padding: 0 12px; border-radius: 9px;
-  border: 1px solid var(--edge); background: var(--dark); color: var(--ink); font: 400 14px var(--ui);
-}
-.field:hover:enabled, .field.is-over { border-color: var(--mute); }
-.field:focus-visible, .field.is-focus { border-color: var(--focus); }
-.field.bad { border-color: var(--amber); }
-.field:disabled { opacity: 0.5; }
+/* Buttons: one for the main action, one for the others, and words alone. The
+   classes is-over, is-down and is-focus draw a state on the control sheet. */
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--hov); color: var(--ink); white-space: nowrap; cursor: pointer; }
+.btn:hover:enabled, .btn.is-over { background: var(--hov2); }
+.btn:active:enabled, .btn.is-down { background: var(--dim); }
+.btn.pri { background: var(--ink); color: var(--bg); font-weight: 600; }
+.btn.pri:hover:enabled, .btn.pri.is-over { background: color-mix(in srgb, var(--ink) 88%, var(--bg)); }
+.btn.pri:active:enabled, .btn.pri.is-down { background: color-mix(in srgb, var(--ink) 76%, var(--bg)); }
+.txt { padding: 2px 0; border: 0; border-radius: 3px; background: none; color: var(--mute); white-space: nowrap; cursor: pointer; }
+.txt:hover:enabled, .txt.is-over { color: var(--ink); }
+.btn:disabled, .txt:disabled { opacity: 0.5; cursor: default; }
+:focus-visible, .is-focus { outline: 2px solid var(--acc); outline-offset: 2px; }
 
-.switch {
-  width: 46px; height: 28px; padding: 3px; box-sizing: border-box; border: 1px solid var(--edge); border-radius: 99px;
-  background: var(--dark); display: flex; justify-content: flex-start; cursor: pointer;
-}
-.switch span { width: 20px; height: 20px; border-radius: 99px; background: var(--mute); }
-.switch[aria-checked='true'] { justify-content: flex-end; border-color: var(--coral); background: var(--coral); }
-.switch[aria-checked='true'] span { background: var(--dark); }
-.switch[aria-checked='true']:hover:enabled, .switch.is-over { background: var(--coral-over); }
-.switch:disabled { opacity: 0.5; }
+.field { box-sizing: border-box; width: 100%; min-height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: var(--hov); font: 400 13px var(--mono); font-variant-ligatures: none; }
+.field:hover:enabled, .field.is-over { background: var(--hov2); }
+.field.bad { border-color: var(--warn); }
+.field:disabled { opacity: 0.6; }
+input[type='checkbox'] { width: 16px; height: 16px; margin: 0; flex-shrink: 0; accent-color: var(--acc); }
 
-/* Each mode colors a pill, a dot and a tentacle. */
-.tone-working { --pill-bg: var(--coral); --pill-line: var(--coral); --pill-ink: var(--dark); --arm: var(--coral); }
-.tone-maintenance { --pill-bg: var(--amber); --pill-line: var(--amber); --pill-ink: var(--dark); --arm: var(--amber); }
-.tone-lid { --pill-bg: transparent; --pill-line: var(--mute); --pill-ink: var(--ink); --arm: var(--edge); }
-.tone-noanswer, .tone-checking { --pill-bg: transparent; --pill-line: var(--edge); --pill-ink: var(--mute); --arm: var(--edge); }
-.tone-noguard { --pill-bg: transparent; --pill-line: var(--amber); --pill-ink: var(--amber); --arm: var(--amber); }
-.pill { border: 1px solid var(--pill-line); border-radius: 99px; background: var(--pill-bg); color: var(--pill-ink); font-weight: 600; white-space: nowrap; }
+.switch { position: relative; flex-shrink: 0; width: 34px; height: 20px; padding: 0; border: 1px solid var(--edge); border-radius: 10px; background: none; cursor: pointer; }
+.switch span { position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; border-radius: 6px; background: var(--edge); }
+.switch.is-over, .switch:hover:enabled { border-color: var(--ink); }
+.switch[aria-checked='true'] { border-color: var(--ink); background: var(--ink); }
+.switch[aria-checked='true'] span { left: 17px; background: var(--bg); }
+.switch:disabled { opacity: 0.5; cursor: default; }
 
 .c-ink { color: var(--ink); }
 .c-mute { color: var(--mute); }
-.c-coral { color: var(--coral); }
-.c-amber { color: var(--amber); }
+.c-acc { color: var(--acc); }
+.c-warn { color: var(--warn); }
+.c-bad { color: var(--bad); }
 
+/* One line, cut in the middle. */
+.mid { display: block; min-width: 0; overflow: hidden; white-space: pre; }
+
+/* A Mac and its jobs: the head, and an arm for each job. */
+.arms { list-style: none; padding: 0; --x: 54px; }
+.arms-head { position: relative; display: flex; align-items: center; min-height: 28px; padding: 0 0 10px var(--x); }
+.arms-head > .octo, .arms-head > .head { position: absolute; left: 0; top: 0; }
+.arms-head h1 { overflow-wrap: anywhere; font-size: 15px; }
+.arms-head p { color: var(--mute); }
+.arm { position: absolute; width: 1.5px; background: currentColor; margin-left: -0.75px; }
+.row { position: relative; padding: 6px 0 6px var(--x); display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; }
+.row > .arm { top: 0; bottom: 0; }
+.rail { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.rail path { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.rail .wait { stroke-dasharray: 2 4; }
+.row > .sign { position: absolute; }
+.row-cmd { min-width: 0; height: 20px; padding: 0; border: 0; border-radius: 3px; background: none; text-align: left; cursor: pointer; }
+.row-fact { color: var(--mute); text-align: right; white-space: nowrap; }
+.row-fact.c-warn { color: var(--warn); }
+.row-fact.c-bad { color: var(--bad); }
+.row-sub { grid-column: 1 / -1; min-width: 0; color: var(--mute); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+/* The actions of a row take the place of its fact when the row is pointed at,
+   has the keyboard or is chosen. They are always there for VoiceOver. */
+.row-acts { grid-column: 2; grid-row: 1; justify-self: end; z-index: 1; display: flex; gap: 14px; padding-left: 14px; background: var(--bg); opacity: 0; }
+.row-acts .txt { padding: 0; }
+.row-top:is(:hover, :focus-within) .row-acts, .chosen .row-acts { opacity: 1; }
+.row-top:is(:hover, :focus-within) .row-fact, .chosen .row-fact { visibility: hidden; }
+.row-top { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; }
+.row-top > .row-cmd { grid-column: 1; grid-row: 1; }
+.row-top > .row-fact { grid-column: 2; grid-row: 1; }
+.arms-more { margin-left: var(--x); }
+@media (prefers-reduced-motion: no-preference) {
+  .row-acts { transition: opacity 0.12s; }
+  .row.new .rail path { animation: reach 0.28s ease-out; }
+  .row.new .row-top, .row.new .row-sub, .row.new > .sign { animation: appear 0.28s ease-out; }
+}
+@keyframes reach { from { clip-path: inset(0 100% 100% 0); } to { clip-path: inset(-20px -4px -4px -4px); } }
+@keyframes appear { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

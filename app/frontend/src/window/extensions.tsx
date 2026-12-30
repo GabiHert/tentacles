@@ -15,11 +15,11 @@ const named = (action: string, title: string) => `${action}, ${title}`;
 const how: Record<Extension['state'], { label: string; color: string; action: string; busy?: boolean }> = {
   unknown: { label: 'Not checked yet', color: 'c-mute', action: 'Check now' },
   ok: { label: 'Works', color: 'c-ink', action: 'Check now' },
-  fails: { label: 'Check fails', color: 'c-amber', action: 'Install again' },
+  fails: { label: 'Check fails', color: 'c-warn', action: 'Install again' },
   none: { label: '', color: 'c-mute', action: 'Install' },
   checking: { label: 'Checking', color: 'c-mute', action: 'Check now', busy: true },
-  installing: { label: 'Installing', color: 'c-coral', action: 'Install', busy: true },
-  stopped: { label: 'Stopped', color: 'c-amber', action: 'Start again' },
+  installing: { label: 'Installing', color: 'c-mute', action: 'Install', busy: true },
+  stopped: { label: 'Stopped', color: 'c-warn', action: 'Start again' },
 };
 
 interface Props {
@@ -53,7 +53,7 @@ export function Extensions({ mac, now, install, create, toast, starts }: Props) 
         const act = () => (h.action === 'Check now' ? void check(e.name) : h.action === 'Start again' ? starts.start(mac, [e.name]) : install(e.name));
         const log = e.state === 'installing' ? e.log || `Installing ${e.title}` : e.state === 'fails' || (e.state === 'stopped' && !starting) ? e.log : '';
         return (
-          <section className="card ext" key={e.name}>
+          <section className="ext" key={e.name}>
             <div className="ext-row">
               <div>
                 <h2>{e.title}</h2>
@@ -69,7 +69,7 @@ export function Extensions({ mac, now, install, create, toast, starts }: Props) 
         );
       })}
       {live && (
-        <section className="ext-own">
+        <section className="ext ext-row">
           <div>
             <h2>Your own</h2>
             <div>A script with a check and an install</div>

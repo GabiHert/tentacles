@@ -15,3 +15,6 @@ export function Project({ job }: { job: Job }) {
     </>
   );
 }
+
+/** The same as words, to go after the project. */
+export const imageOf = (job: Job) => (job.image ? `, ${job.image.slice(job.image.lastIndexOf('/') + 1)}` : '');

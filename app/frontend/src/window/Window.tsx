@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Job, State, Tab } from '../api';
 import { Setup, type SetupInitial } from '../setup/Setup';
+import { Arms } from '../shared/Arms';
 import { useCall } from '../shared/context';
 import { codeOf, errorText } from '../shared/errors';
-import { liveJobs } from '../shared/jobs';
-import { look, tone } from '../shared/modes';
+import { ARMS, drawn, liveJobs } from '../shared/jobs';
+import { Mid } from '../shared/Mid';
+import { look } from '../shared/modes';
 import { Octo } from '../shared/Octo';
+import { Sign } from '../shared/Sign';
 import { stoppedOn, useStart } from '../shared/useStart';
 import { ClaudePage, linked, type ClaudeActions } from './claude';
 import { DialogView, isOver, useDialog, type DialogState } from './dialogs';
 import { Extensions } from './extensions';
-import { JobTable, LiveCard, Nothing, WaitingLines } from './jobs';
+import { JobTable, LiveCard, Nothing } from './jobs';
 import { Numbers } from './overview';
 import { Settings } from './settings';
 
@@ -44,15 +47,12 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
 
   const l = mac && look(mac, state);
   const jobs = mac ? mac.jobs : [];
-  const live = mac ? liveJobs(mac) : [];
-  const waiting = live.filter((j) => j.state === 'waiting');
-  const active = live.filter((j) => j.state !== 'waiting');
-  // The Jobs tab draws the chosen job; the Overview, each one under way, or
-  // else the newest one that had its turn.
+  const live = mac && l?.live ? liveJobs(mac) : [];
+  const hands = mac && l?.live ? drawn(mac, ARMS.window) : [];
+  // The Jobs tab shows the output of the chosen job; the Overview, that of the
+  // chosen arm, or else of the first one that had its turn.
   const chosen = jobs.find((j) => j.name === picked) ?? jobs[0];
-  const cards = tab === 'jobs' ? (chosen ? [chosen] : [])
-    : active.length ? active : jobs.filter((j) => j.state !== 'waiting').slice(0, 1);
-  const lines = tab === 'overview' ? waiting : [];
+  const held = hands.find((j) => j.name === picked) ?? hands.find((j) => j.state !== 'waiting');
   // A running job no longer refuses one: it waits its turn.
   const canRun = !!l?.runs;
   const dialogMac = state.macs.find((m) => m.alias === dialog?.mac);
@@ -62,6 +62,10 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const again = (name: string, job?: Job) => {
     // Only what the job had, so a plain one is asked for as before.
     const like = job && Object.fromEntries((['image', 'keep', 'memoryGB'] as const).filter((k) => job[k]).map((k) => [k, job[k]]));
+    // It is written on the Overview, under the jobs it will join.
+    setAlias(name);
+    setView('mac');
+    setTab('overview');
     ask({ kind: 'newjob', mac: name, like, values: { folder: job?.folder ?? '', cmd: job?.command ?? '' } });
   };
 
@@ -98,7 +102,10 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
     if (started) dialogs.shut();
   });
 
-  const go = (name: string) => () => { setAlias(name); setView('mac'); setToast(''); };
+  const inline = dialog?.kind === 'newjob' && view === 'mac' && tab === 'overview' && dialog.mac === mac?.alias;
+  // Going elsewhere leaves the new job unwritten.
+  const leave = () => { if (inline) dialogs.shut(); setToast(''); };
+  const go = (name: string) => () => { leave(); setAlias(name); setView('mac'); };
   const direct = <T extends Parameters<typeof run>[0]>(send: T) => run(send, mac?.alias);
 
   if (view === 'setup') {
@@ -134,8 +141,13 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
     signIn: (name) => ask({ kind: 'token', mac: name, values: { token: '' } }),
     install: (name) => { setAlias(name); setTab('extensions'); setView('mac'); },
   };
-  const edge = l?.warn ? 'banner warn' : 'banner';
   const stopped = l?.runs && mac ? stoppedOn(mac) : [];
+  const card = (job: Job) => ({
+    mac: mac!.alias, job, now: state.now, canRun,
+    cancel: () => ask({ kind: 'cancel', mac: mac!.alias, job: job.name }),
+    pull: () => ask({ kind: 'pull', mac: mac!.alias, job: job.name, values: { path: 'dist' } }),
+    again: () => again(mac!.alias, job),
+  });
   // Sent without a yes while the lid looks closed: if it is open after all, ask.
   const resume = (name: string) => void call('resume', { mac: name }).catch((e) => {
     if (codeOf(e) === 'lidopen') ask({ kind: 'resume', mac: name, told: true });
@@ -156,41 +168,39 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   return (
     <div className="window">
       <nav aria-label="Macs">
-        <div className="brand">
-          <Octo size={34} />
-          <span>tentacles</span>
-        </div>
+        <div className="brand">tentacles</div>
         {state.macs.map((m) => {
-          const kind = look(m, state);
+          const other = look(m, state);
           return (
-            <button type="button" className={`side-item side-mac ${tone(kind.kind)}`} key={m.alias} aria-current={view === 'mac' && m === mac} onClick={go(m.alias)}>
-              <span className="dot" />
-              <span>
-                <span>{m.alias}</span>
-                <span>{kind.label}</span>
-              </span>
+            <button type="button" className="side-item" key={m.alias} title={`${m.user}@${m.address}`} aria-current={view === 'mac' && m === mac} onClick={go(m.alias)}>
+              <Sign mac={other.kind} />
+              <Mid text={m.alias} />
+              <span className={other.kind === 'working' ? 'vh' : 'side-state'}>{other.label}</span>
             </button>
           );
         })}
-        <button type="button" className="btn add" onClick={() => { setFrom(view === 'claude' ? 'claude' : 'mac'); setView('setup'); setToast(''); }}>Add a Mac</button>
-        <button type="button" className="side-item side-claude" aria-current={view === 'claude'} onClick={() => { setView('claude'); setToast(''); }}>
+        <button type="button" className="side-item side-add" onClick={() => { leave(); setFrom(view === 'claude' ? 'claude' : 'mac'); setView('setup'); }}>Add a Mac</button>
+        <button type="button" className="side-item side-claude" aria-current={view === 'claude'} onClick={() => { leave(); setView('claude'); }}>
           <span>Claude and MCP</span>
-          <span>{linked(state)}</span>
+          <span className="side-state">{linked(state)}</span>
         </button>
       </nav>
       <main>
         {view === 'claude' && <ClaudePage state={state} actions={claude} />}
         {view === 'mac' && !mac && (
           <div className="no-macs">
+            <Octo size={56} />
             <Nothing page title="No Macs yet" text="Borrow a Mac and send it your heavy jobs. It works only while its lid is closed and its charger is connected." />
           </div>
         )}
         {view === 'mac' && mac && l && (
           <>
             <header>
-              <h1>{mac.alias}</h1>
-              <span className={`pill ${tone(l.kind)}`}>{l.label}</span>
-              <span className="address">{mac.user}@{mac.address}</span>
+              <div className="tabs">
+                {tabs.map(([key, name]) => (
+                  <button type="button" className="txt" key={key} aria-pressed={tab === key} onClick={() => { leave(); setTab(key); }}>{name}</button>
+                ))}
+              </div>
               {l.live && (
                 <button type="button" className="btn" onClick={() => {
                   if (l.kind !== 'maintenance') direct({ action: 'pause', input: { mac: mac.alias } });
@@ -200,15 +210,12 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
                   {l.kind === 'maintenance' ? 'End maintenance' : 'Pause for 1 hour'}
                 </button>
               )}
-              <button type="button" className="btn pri" disabled={!canRun} onClick={() => again(mac.alias)}>New job</button>
+              <button type="button" className="btn pri" disabled={!canRun || inline} onClick={() => again(mac.alias)}>New job</button>
             </header>
-            <div className="tabs">
-              {tabs.map(([key, name]) => (
-                <button type="button" key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setToast(''); }}>{name}</button>
-              ))}
-            </div>
+            {tab !== 'overview' && <h1 className="vh">{mac.alias}</h1>}
             {l.title && (
-              <div className={edge} role="status">
+              <div className="banner" role="status">
+                <Sign mac={l.kind} />
                 <div>
                   <div>{l.title}</div>
                   <div>{l.text}</div>
@@ -217,7 +224,8 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
               </div>
             )}
             {tab === 'overview' && stopped.length > 0 && (
-              <div className="banner warn" role="status">
+              <div className="banner" role="status">
+                <Sign mac="noguard" />
                 <div>
                   <div>{stopped.length === 1 ? `${stopped[0]!.title} is not running on ${mac.alias}` : `${stopped.length} extensions are not running on ${mac.alias}`}</div>
                   <div>The guard stopped it with everything else. Jobs that need it will fail.</div>
@@ -228,28 +236,35 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
               </div>
             )}
             <div className="panel">
-              {tab === 'overview' && <Numbers mac={mac} live={l.live} />}
-              {tab === 'jobs' && !l.live && <Nothing title="Jobs are on that Mac" text={`They show up here when ${mac.alias} answers.`} />}
-              {tab === 'jobs' && l.live && chosen && <JobTable mac={mac} now={state.now} selected={chosen.name} pick={setPicked} />}
-              {(tab === 'overview' || tab === 'jobs') && l.live && (
+              {tab === 'overview' && (
                 <>
-                  {cards.map((job) => (
-                    <LiveCard
-                      key={job.name}
-                      mac={mac.alias}
-                      job={job}
-                      now={state.now}
-                      canRun={canRun}
-                      cancelName={cards.length > 1 || lines.length ? `Cancel job, ${job.command}` : undefined}
-                      cancel={() => ask({ kind: 'cancel', mac: mac.alias, job: job.name })}
-                      pull={() => ask({ kind: 'pull', mac: mac.alias, job: job.name, values: { path: 'dist' } })}
-                      again={() => again(mac.alias, job)}
-                    />
-                  ))}
-                  {lines.length > 0 && <WaitingLines jobs={lines} cancel={(job) => ask({ kind: 'cancel', mac: mac.alias, job })} />}
-                  {!cards.length && !lines.length && (
-                    <Nothing title="No jobs yet" text={l.runs ? `Start one here, or ask Claude to run something on ${mac.alias}.` : 'You can send jobs when this Mac is working.'} />
-                  )}
+                  <Arms
+                    key={mac.alias} large name={mac.alias} on={l.runs} jobs={hands} now={state.now} chosen={inline ? undefined : held?.name} choose={setPicked}
+                    more={live.length ? live.length - hands.length : 0} showMore={() => setTab('jobs')}
+                    output={(job) => { leave(); setPicked(job.name); setTab('jobs'); }}
+                    cancel={(job) => ask({ kind: 'cancel', mac: mac.alias, job: job.name })}
+                  >
+                    <h1>{mac.alias}</h1>
+                    <p>{l.kind !== 'working' ? l.why || l.label : `${l.why}. ${live.some((j) => j.state !== 'waiting') ? 'Opening the lid stops everything at once.' : 'Ready for a job.'}`}</p>
+                  </Arms>
+                  <div className="under-arms">
+                    {l.live && !hands.length && !inline && (
+                      <Nothing title="No jobs yet" text={l.runs ? `Start one here, or ask Claude to run something on ${mac.alias}.` : 'You can send jobs when this Mac is working.'} />
+                    )}
+                    {inline ? <DialogView inline dialogs={dialogs} state={state} mac={dialogMac} job={dialogJob} toast={setToast} started={setPicked} />
+                      : held && held.state !== 'waiting' && <LiveCard key={held.name} bare {...card(held)} />}
+                  </div>
+                  {l.live && mac.stats && !inline && <Numbers mac={mac} stats={mac.stats} />}
+                </>
+              )}
+              {tab === 'jobs' && !l.live && <Nothing title="Jobs are on that Mac" text={`They show up here when ${mac.alias} answers.`} />}
+              {tab === 'jobs' && l.live && !chosen && (
+                <Nothing title="No jobs yet" text={l.runs ? `Start one here, or ask Claude to run something on ${mac.alias}.` : 'You can send jobs when this Mac is working.'} />
+              )}
+              {tab === 'jobs' && l.live && chosen && (
+                <>
+                  <JobTable mac={mac} now={state.now} selected={chosen.name} pick={setPicked} />
+                  <LiveCard key={chosen.name} {...card(chosen)} />
                 </>
               )}
               {tab === 'jobs' && l.live && mac.jobs.length > 0 && (
@@ -283,7 +298,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
           <button type="button" onClick={() => setToast('')}>Close</button>
         </div>
       )}
-      <DialogView dialogs={dialogs} state={state} mac={dialogMac} job={dialogJob} toast={setToast} started={setPicked} />
+      {!inline && <DialogView dialogs={dialogs} state={state} mac={dialogMac} job={dialogJob} toast={setToast} started={setPicked} />}
     </div>
   );
 }
