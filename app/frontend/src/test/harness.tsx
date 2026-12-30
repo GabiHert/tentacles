@@ -47,6 +47,17 @@ export async function type(label: string | RegExp, value: string) {
   });
 }
 
+/** The commands of the rows on screen, one for each job drawn as an arm. */
+export const commands = () => [...document.querySelectorAll('li.row .row-cmd')].map((e) => e.textContent);
+
+/** What the row of a command says: its time or state, and the line under it,
+ *  piece by piece, since the project and the reason are drawn apart. */
+export function said(command: string): { fact: string | null; sub: (string | null)[] } {
+  const row = [...document.querySelectorAll('li.row')].find((r) => r.querySelector('.row-cmd')?.textContent === command);
+  expect(row, `the row of ${command}`).toBeTruthy();
+  return { fact: row!.querySelector('.row-fact')!.textContent, sub: [...row!.querySelector('.row-sub')!.childNodes].map((n) => n.textContent) };
+}
+
 export const text = () => (document.body.textContent ?? '').replace(/\s+/g, ' ');
 export const has = (t: string) => expect(text()).toContain(t);
 export const lacks = (t: string) => expect(text()).not.toContain(t);

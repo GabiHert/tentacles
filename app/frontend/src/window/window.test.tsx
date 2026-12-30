@@ -13,8 +13,8 @@ const win = (s: State, handlers: Record<string, (i: any) => unknown> = {}) => mo
 describe('jobs', () => {
   it('cancels, starts, cleans and brings files back', async () => {
     const w = win(base(), { startJob: () => ({ job: 'n1' }), pull: () => ({ folder: '~/code/api' }) });
+    await click('Cancel');
     await click('Cancel job');
-    await click('Cancel job', -1);
     expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'a1' }]);
     await w.update(base(office({ jobs: jobs('cancelled') })));
     has('Cancelled');
@@ -43,6 +43,8 @@ describe('jobs', () => {
     expect((screen.getByLabelText('Command') as HTMLInputElement).value).toBe('npm ci && npm test');
     expect((screen.getByLabelText('Project folder') as HTMLInputElement).value).toBe('~/code/my-project');
     await click('Cancel');
+    // Run again is written on the Overview; the clean is on the Jobs tab.
+    await click('Jobs');
     await click('Clean finished jobs');
     await click('Also delete project copies and their results');
     await click('Clean');
@@ -390,17 +392,38 @@ describe('where the window goes', () => {
 });
 
 describe('dialogs', () => {
+  const key = async (k: string, shiftKey = false) => {
+    const e = new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true });
+    await act(async () => void document.activeElement!.dispatchEvent(e));
+    return e;
+  };
+
   it('holds focus, closes on Escape and gives focus back', async () => {
-    win(base(idle()));
-    await click('New job');
+    mount((st) => <Window state={st} initial={{ tab: 'settings' }} />, base(idle()), output);
+    await click('Remove');
     const d = screen.getByRole('dialog');
     expect(d.getAttribute('aria-modal')).toBe('true');
-    expect(document.activeElement).toBe(dialog().getByLabelText('Project folder'));
-    const key = (k: string, shiftKey = false) => act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true })));
+    expect(document.activeElement).toBe(dialog().getByRole('button', { name: 'Cancel' }));
     await key('Tab', true);
-    expect(d.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(dialog().getByRole('button', { name: 'Remove' }));
     await key('Tab');
+    expect(document.activeElement).toBe(dialog().getByRole('button', { name: 'Cancel' }));
+    await key('Escape');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove' }));
+  });
+
+  it('writes a new job in the page: no modal, no focus trap, and Escape closes it', async () => {
+    win(base(idle()));
+    await click('New job');
+    const d = screen.getByRole('dialog', { name: 'New job on office' });
+    expect(d.getAttribute('aria-modal')).toBeNull();
+    expect(d.closest('main')).toBeTruthy();
+    expect(document.querySelector('.veil')).toBeNull();
     expect(document.activeElement).toBe(dialog().getByLabelText('Project folder'));
+    // Start job is off, so Cancel is the last it can reach: Tab leaves from there.
+    dialog().getByRole('button', { name: 'Cancel' }).focus();
+    expect((await key('Tab')).defaultPrevented).toBe(false);
     await key('Escape');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New job' }));

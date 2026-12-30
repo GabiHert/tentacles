@@ -1,7 +1,7 @@
-import { act } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { bedroom, job, office, state, studio } from '../scenes/data';
-import { click, disabled, fail, has, lacks, mount } from '../test/harness';
+import { click, disabled, fail, has, lacks, mount, said } from '../test/harness';
 import { Popover } from './Popover';
 
 const one = (first = job('a1', 'npm ci && npm test', 'my-project', 'running', 12)) => office({ jobs: [first] });
@@ -14,13 +14,13 @@ describe('popover', () => {
     await click('Cancel');
     has('Cancel this job? Its output is kept.');
     await click('Keep running');
-    has('running for 12 min');
+    expect(said('npm ci && npm test').fact).toBe('Running for 12 min');
     expect(p.sent('cancelJob')).toEqual([]);
     await click('Cancel');
     await click('Cancel job');
     expect(p.sent('cancelJob')).toEqual([{ mac: 'office', job: 'a1' }]);
     await p.update(base({ macs: [one(job('a1', 'npm ci && npm test', 'my-project', 'cancelled', 12))] }));
-    has('my-project, cancelled after 12 min');
+    expect(said('npm ci && npm test')).toEqual({ fact: 'Cancelled', sub: ['my-project, ', 'after 12 min'] });
     has('Ready for a job.');
   });
 
@@ -44,16 +44,17 @@ describe('popover', () => {
     const p = popover(base());
     await click('Settings');
     await click('Output');
-    await click('Details');
-    await click('Add a Mac');
+    await click('Open tentacles');
+    // It opens the Mac that is open here, and a Mac is added from the window.
+    await click(/^studio/);
     await click('Open tentacles');
     expect(p.sent('openWindow')).toEqual([
       { view: 'mac', tab: 'settings' },
       { view: 'mac', mac: 'office', tab: 'jobs', job: 'a1' },
       { view: 'mac', mac: 'office', tab: 'overview' },
-      { view: 'setup' },
-      { view: 'mac' },
+      { view: 'mac', mac: 'studio', tab: 'overview' },
     ]);
+    expect(screen.queryByRole('button', { name: 'Add a Mac' })).toBeNull();
   });
 
   it('sends a repair to the window, which can ask for the password', async () => {
@@ -64,13 +65,13 @@ describe('popover', () => {
 
   it('names an outdated Mac and a changed key, and blocks their jobs', async () => {
     const p = popover(base({ macs: [office({ mode: 'outdated' }), studio({ mode: 'keychanged' })] }));
-    has('needs update');
+    has('Needs update');
     has('Its tentacles is older than this app');
     lacks('npm ci');
     await click('Update');
     expect(p.sent('openWindow')).toEqual([{ view: 'mac', mac: 'office', tab: 'overview' }]);
     await click(/^studio/);
-    has('key changed');
+    has('Key changed');
     has('This may not be the same Mac');
   });
 
@@ -107,14 +108,15 @@ describe('popover', () => {
 
   it('words every way a job ends', async () => {
     const p = popover(base());
-    for (const [j, words] of [
-      [job('a1', 'x', 'my-project', 'succeeded', 14), 'my-project, succeeded in 14 min'],
-      [job('a1', 'x', 'my-project', 'failed', 14), 'my-project, failed with exit code 1'],
-      [job('a1', 'x', 'my-project', 'interrupted', 12, { cause: 'lid' }), 'Stopped after 12 min, when the lid opened'],
-      [job('a1', 'x', 'my-project', 'interrupted', 12), 'Stopped'],
+    for (const [j, fact, rest] of [
+      [job('a1', 'x', 'my-project', 'succeeded', 14), 'Succeeded', 'in 14 min'],
+      [job('a1', 'x', 'my-project', 'failed', 14), 'Failed', 'exit code 1 after 14 min'],
+      [job('a1', 'x', 'my-project', 'interrupted', 12, { cause: 'lid' }), 'Stopped', 'lid opened after 12 min'],
+      [job('a1', 'x', 'my-project', 'interrupted', 12, { cause: 'charger' }), 'Stopped', 'charger out after 12 min'],
+      [job('a1', 'x', 'my-project', 'interrupted', 12), 'Stopped', 'after 12 min'],
     ] as const) {
       await p.update(base({ macs: [one(j)] }));
-      has(words);
+      expect(said('x')).toEqual({ fact, sub: ['my-project, ', rest] });
     }
   });
 
@@ -129,7 +131,7 @@ describe('popover', () => {
     has('No Macs yet');
     await click('Add a Mac');
     expect(p.sent('openWindow')).toEqual([{ view: 'setup' }]);
-    expect(p.sent('popoverHeight')).toEqual([{ height: 420 }]);
+    expect(p.sent('popoverHeight')).toEqual([{ height: 200 }]);
   });
 
   it('closes on Escape, and shows a checking Mac as busy', async () => {
@@ -139,10 +141,14 @@ describe('popover', () => {
     expect(p.sent('closePopover')).toEqual([{}]);
   });
 
-  it('reports a height between 420 and 640', () => {
-    const p = popover(base());
-    const [{ height }] = p.sent('popoverHeight') as [{ height: number }];
-    expect(height).toBeGreaterThanOrEqual(420);
-    expect(height).toBeLessThanOrEqual(640);
+  it.each([[100, 200], [300, 300], [900, 640]])('reports a height that follows %i px of content, from 200 to 640', (content, height) => {
+    const measured = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.parentElement?.className === 'pop-list' ? content : 0;
+    });
+    try {
+      expect(popover(base()).sent('popoverHeight')).toEqual([{ height }]);
+    } finally {
+      measured.mockRestore();
+    }
   });
 });

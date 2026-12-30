@@ -1,11 +1,11 @@
 // Container jobs look like any other, with their image after the project.
-import { act, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Job, State } from './api';
 import { Popover } from './popover/Popover';
 import { job, office, queued, state, studio } from './scenes/data';
 import { additions } from './scenes/scenes';
-import { click, dialog, has, lacks, mount, text } from './test/harness';
+import { click, dialog, has, lacks, mount, said, text } from './test/harness';
 import { Window, type WindowInitial } from './window/Window';
 
 const long = 'registry.example.com/acme-team/builder:2.4';
@@ -19,21 +19,21 @@ const win = (s: State, initial: WindowInitial = {}, handlers = {}) => mount((x) 
 describe('the image after the project', () => {
   it('shows in the popover, for each way a job can be', async () => {
     const p = popover(one([inNode()]));
-    has('my-project, node:22, running for 12 min');
-    for (const [change, words] of [
-      [{ state: 'succeeded', ended: inNode().started }, 'my-project, node:22, succeeded'],
-      [{ state: 'failed', exitCode: 2, ended: inNode().started }, 'my-project, node:22, failed with exit code 2'],
-      [{ state: 'paused', why: 'memory is short' }, 'my-project, node:22, paused: memory is short'],
+    expect(said('npm test')).toEqual({ fact: 'Running for 12 min', sub: ['my-project, node:22'] });
+    for (const [change, fact, rest] of [
+      [{ state: 'succeeded', ended: inNode().started }, 'Succeeded', 'in less than a minute'],
+      [{ state: 'failed', exitCode: 2, ended: inNode().started }, 'Failed', 'exit code 2 after less than a minute'],
+      [{ state: 'paused', why: 'memory is short' }, 'Paused', 'memory is short'],
     ] as const) {
       await p.update(one([inNode(change)]));
-      has(words);
+      expect(said('npm test')).toEqual({ fact, sub: ['my-project, node:22', rest] });
     }
   });
 
-  it('shows on the Overview card and on the waiting line', () => {
+  it('shows on the Overview, on running and waiting rows', () => {
     win(one([waiting(), inNode()]));
-    has('my-project, node:22, Running for 12 min');
-    has('api, builder:2.4, waiting: memory is short');
+    expect(said('npm test').sub).toEqual(['my-project, node:22']);
+    expect(said('cmd-w')).toEqual({ fact: 'Waiting', sub: ['api, builder:2.4', 'memory is short'] });
   });
 
   it('shows on the job card of the Jobs tab, while the table keeps the project alone', () => {
@@ -42,17 +42,19 @@ describe('the image after the project', () => {
     expect(document.querySelector('tbody td')!.textContent).toBe('my-project');
   });
 
-  it('shortens a long name to its last part, with the whole of it as title', () => {
+  it('shortens a long name to its last part, and keeps the whole of it on the Jobs tab', async () => {
     popover(one([waiting()]));
-    has('api, builder:2.4, waiting');
+    expect(said('cmd-w').sub[0]).toBe('api, builder:2.4');
     lacks('registry.example.com');
+    cleanup();
+    win(one([waiting()]), { tab: 'jobs' });
     expect(screen.getByTitle(long).textContent).toBe('builder:2.4');
   });
 
   it('leaves a plain job as it was', () => {
     popover(one([plain()]));
-    has('api, running for 5 min');
-    expect(document.querySelector('.pop-result [title], .pop-result span')).toBeNull();
+    expect(said('make').sub).toEqual(['api']);
+    expect(document.querySelector('.row .image')).toBeNull();
   });
 });
 
@@ -101,8 +103,8 @@ describe('Run again', () => {
 
 describe('scenes of container jobs', () => {
   const words: Record<string, string> = {
-    AddedWinContainer: 'my-project, node:22, Running for 12 min',
-    AddedPopContainer: 'api, builder:2.4, waiting',
+    AddedWinContainer: 'my-project, node:22',
+    AddedPopContainer: 'api, builder:2.4',
     AddedWinRunAgain: 'in a container of node:22',
   };
 

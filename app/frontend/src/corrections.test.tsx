@@ -7,7 +7,7 @@ import { Popover } from './popover/Popover';
 import { extension, job, office, setup, state, studio } from './scenes/data';
 import { Setup } from './setup/Setup';
 import { stripAnsi } from './shared/format';
-import { click, disabled, fail, has, lacks, mount, never, type } from './test/harness';
+import { click, disabled, fail, has, lacks, mount, never, said, type } from './test/harness';
 import { Window, type WindowInitial } from './window/Window';
 
 const run = (name: string, s: Job['state'] = 'running', more: Partial<Job> = {}) => job(name, `cmd-${name}`, 'api', s, 5, more);
@@ -45,7 +45,7 @@ describe('a question ends with what it was about', () => {
 
   it('shuts the cancel dialog when its job ends', async () => {
     const w = win(one({ jobs: [run('a')] }));
-    await click('Cancel job');
+    await click('Cancel');
     await w.update(one({ jobs: [run('b'), run('a', 'succeeded')] }));
     gone();
   });
@@ -246,7 +246,7 @@ describe('jobs and their output', () => {
 
   it('gives no duration to an interrupted job without an end', () => {
     popover(one({ jobs: [stopped('lid')] }));
-    has('Stopped, lid opened');
+    expect(said('cmd-a')).toEqual({ fact: 'Stopped', sub: ['api, ', 'lid opened'] });
     lacks('days');
   });
 

@@ -71,10 +71,10 @@ describe('software the guard stopped', () => {
     lacks('is not running');
   });
 
-  it('replaces the note of the popover, with a way to start it', async () => {
+  it('says it in the popover, beside what the lid does, with a way to start it', async () => {
     const p = popover(one({ jobs: [job('a1', 'make', 'api', 'running', 3)], extensions: software('stopped') }), { checkExtensions: never });
     has('OrbStack is not running. Jobs that need it will fail.');
-    lacks('Opening the lid stops everything at once.');
+    has('Opening the lid stops everything at once.');
     await click('Start again');
     expect(p.sent('checkExtensions')).toEqual([{ mac: 'office', name: 'orbstack' }]);
     expect(button('Start again')!.disabled).toBe(true);

@@ -5,7 +5,7 @@ import type { Job, State } from './api';
 import { Popover } from './popover/Popover';
 import { job, office, queued, state, studio } from './scenes/data';
 import { additions, scenes } from './scenes/scenes';
-import { click, fail, has, lacks, mount, text, type } from './test/harness';
+import { click, commands, fail, has, lacks, mount, said, text, type } from './test/harness';
 import { Window, type WindowInitial } from './window/Window';
 
 const run = (name: string, minutes = 5) => job(name, `cmd-${name}`, 'api', 'running', minutes);
@@ -16,12 +16,12 @@ const one = (jobs: Job[], more = {}) => state({ macs: [office({ jobs, versionSta
 const popover = (s: State, handlers = {}) => mount((x) => <Popover state={x} />, s, handlers);
 const win = (s: State, initial: WindowInitial = {}, handlers = {}) => mount((x) => <Window state={x} initial={initial} />, s, { output: ({ job: j }: { job: string }) => ({ text: `output of ${j}` }), ...handlers });
 const button = (name: string) => screen.queryByRole('button', { name }) as HTMLButtonElement | null;
-const commands = () => [...document.querySelectorAll('.pop-cmd')].map((e) => e.textContent);
+const why = 'needs 2 GB of memory and 1 GB is free';
 
 describe('popover', () => {
-  it('lists running, then paused, then waiting in the order they queued, three at most', async () => {
-    const p = popover(one([waits('w2', 1), waits('w1', 9), paused('p'), done('d'), run('r1'), run('r2')]));
-    expect(commands()).toEqual(['cmd-r1', 'cmd-r2', 'cmd-p']);
+  it('lists running, then paused, then waiting in the order they queued, five at most', async () => {
+    const p = popover(one([waits('w4', 0.2), waits('w3', 0.5), waits('w2', 1), waits('w1', 9), paused('p'), done('d'), run('r1'), run('r2')]));
+    expect(commands()).toEqual(['cmd-r1', 'cmd-r2', 'cmd-p', 'cmd-w1', 'cmd-w2']);
     has('and 2 more');
     await click('and 2 more');
     expect(p.sent('openWindow')).toEqual([{ view: 'mac', mac: 'office', tab: 'jobs' }]);
@@ -29,8 +29,8 @@ describe('popover', () => {
 
   it('words a paused and a waiting job with why', () => {
     popover(one([paused('p'), waits('w')]));
-    has('api, paused: memory is short');
-    has('api, waiting: needs 2 GB of memory and 1 GB is free');
+    expect(said('cmd-p')).toEqual({ fact: 'Paused', sub: ['api, ', 'memory is short'] });
+    expect(said('cmd-w')).toEqual({ fact: 'Waiting', sub: ['api, ', why] });
     lacks('NaN');
   });
 
@@ -53,7 +53,7 @@ describe('popover', () => {
     lacks('Cancel this job?');
   });
 
-  it('looks as before with one live job, and shows it though a newer one is finished', () => {
+  it('shows the one live job though a newer one is finished, with plain button names', () => {
     popover(one([done('d'), run('r')]));
     expect(commands()).toEqual(['cmd-r']);
     expect(button('Cancel')).toBeTruthy();
@@ -65,36 +65,44 @@ describe('popover', () => {
 describe('overview', () => {
   const overview = () => one([waits('w'), paused('p'), run('r'), done('d')]);
 
-  it('draws a card for each running or paused job, each with its output', async () => {
+  it('draws an arm for each live job, and one output: of the first under way, or of the chosen row', async () => {
     const w = win(overview());
     await act(async () => {});
-    expect([...document.querySelectorAll('.jobcard h2')].map((e) => e.textContent)).toEqual(['cmd-r', 'cmd-p']);
+    expect(commands()).toEqual(['cmd-r', 'cmd-p', 'cmd-w']);
+    expect([...document.querySelectorAll('.jobcard h2')].map((e) => e.textContent)).toEqual(['Output of cmd-r']);
     has('output of r');
+    lacks('output of p');
+    expect(said('cmd-p')).toEqual({ fact: 'Paused', sub: ['api, ', 'memory is short'] });
+    await click('cmd-p');
     has('output of p');
-    has('api, Paused: memory is short');
-    expect(w.sent('output').map((i) => i.job).sort()).toEqual(['p', 'r']);
+    lacks('output of r');
+    expect(w.sent('output').map((i) => i.job)).toEqual(['r', 'p']);
   });
 
-  it('gives each waiting job a line with why and Cancel', async () => {
+  it('gives each waiting job a row with why and Cancel', async () => {
     const w = win(overview());
-    has('api, waiting: needs 2 GB of memory and 1 GB is free');
+    expect(said('cmd-w')).toEqual({ fact: 'Waiting', sub: ['api, ', why] });
     await click('Cancel, cmd-w');
     has('Cancel this job?');
-    await click('Cancel job', -1);
+    await click('Cancel job');
     expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'w' }]);
   });
 
-  it('names the buttons of each card with its job', async () => {
+  it('names the buttons of each row with its job', async () => {
     const w = win(overview());
-    await click('Cancel job, cmd-p');
-    await click('Cancel job', -1);
+    await click('Cancel, cmd-p');
+    await click('Cancel job');
     expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'p' }]);
   });
 
-  it('keeps the newest finished card when jobs only wait', () => {
+  it('draws no output while jobs only wait, and keeps the finished one on the Jobs tab', async () => {
     win(one([waits('w'), done('d')]));
-    expect([...document.querySelectorAll('.jobcard h2')].map((e) => e.textContent)).toEqual(['cmd-d']);
+    expect(commands()).toEqual(['cmd-w']);
+    expect(document.querySelector('.jobcard')).toBeNull();
     lacks('No jobs yet');
+    await click('Jobs');
+    await click('cmd-d');
+    has('output of d');
   });
 
   it('shows only the waiting lines when nothing else is there', () => {
@@ -200,11 +208,12 @@ describe('cleaning and cancelling with a queue', () => {
 
 describe('scenes of the queue', () => {
   const words: Record<string, string> = {
-    AddedWinQueue: 'waiting: needs 2 GB of memory and 1 GB is free',
-    AddedWinPaused: 'Paused: memory is short',
-    AddedPopQueue: 'waiting: needs 2 GB',
-    AddedPopPaused: 'paused: memory is short',
-    AddedPopMore: 'and 2 more',
+    AddedWinQueue: 'api, needs 2 GB of memory and 1 GB is free',
+    AddedWinPaused: 'api, memory is short',
+    AddedPopQueue: 'api, needs 2 GB',
+    AddedPopPaused: 'api, memory is short',
+    AddedPopMore: 'npm run lint',
+    AddedPopEight: 'and 3 more',
     AddedWinMore: 'Waiting',
     AddedWinWaits: 'Job waiting on office: needs 2 GB',
   };
