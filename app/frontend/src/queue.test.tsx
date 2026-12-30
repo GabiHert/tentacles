@@ -95,14 +95,13 @@ describe('overview', () => {
     expect(w.sent('cancelJob')).toEqual([{ mac: 'office', job: 'p' }]);
   });
 
-  it('draws no output while jobs only wait, and keeps the finished one on the Jobs tab', async () => {
+  it('keeps the newest finished job, with its output, when jobs only wait', async () => {
     win(one([waits('w'), done('d')]));
-    expect(commands()).toEqual(['cmd-w']);
-    expect(document.querySelector('.jobcard')).toBeNull();
-    lacks('No jobs yet');
-    await click('Jobs');
-    await click('cmd-d');
+    await act(async () => {});
+    expect(commands()).toEqual(['cmd-w', 'cmd-d']);
+    expect(document.querySelector('.jobcard h2')?.textContent).toBe('Output of cmd-d');
     has('output of d');
+    lacks('No jobs yet');
   });
 
   it('shows only the waiting lines when nothing else is there', () => {

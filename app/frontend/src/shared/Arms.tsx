@@ -67,8 +67,12 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
   const fresh = (job: Job) => !!seen.current && !seen.current.has(`${name}/${job.name}`);
   useEffect(() => { seen.current = new Set([...(seen.current ?? []), ...jobs.map((j) => `${name}/${j.name}`)]); });
 
-  // With several rows, each button says which job it is for.
-  const named = (word: string, job: Job) => (jobs.length > 1 ? `${word}, ${job.command}` : undefined);
+  // With several rows, each button says which job it is for, also when two run the same command.
+  const named = (word: string, job: Job) => {
+    if (jobs.length < 2) return undefined;
+    const same = jobs.filter((j) => j.command === job.command);
+    return `${word}, ${job.command}${same.length > 1 ? `, ${same.indexOf(job) + 1} of ${same.length}` : ''}`;
+  };
   return (
     <div className={large ? 'arms large' : 'arms'} style={{ '--x': `${x}px` } as React.CSSProperties}>
       <div className="arms-head">
@@ -100,7 +104,7 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
                   </span>
                 </div>
                 <div className="row-sub">
-                  {(job.image || !w.rest) && <Mid text={job.project + imageOf(job)} />}
+                  {(job.image || !w.rest) && <Mid text={job.project + imageOf(job)} title={job.image?.includes('/') ? job.image : undefined} />}
                   {w.rest && <>{!job.image && `${job.project}, `}<span className={isLive(job) ? w.color : undefined}>{w.rest}</span></>}
                 </div>
                 {under?.(job)}

@@ -72,6 +72,8 @@ export function useDialog(initial: DialogState | undefined, toast: (text: string
   const [dialog, setDialog] = useState(initial);
   const open = useRef<number | undefined>(initial?.id);
   const count = useRef(1);
+  // A new job half written, while another dialog asks something over it.
+  const draft = useRef<DialogState>();
 
   const set = (next: DialogState | undefined) => {
     open.current = next?.id;
@@ -79,9 +81,19 @@ export function useDialog(initial: DialogState | undefined, toast: (text: string
   };
   const ask = (a: Ask) => {
     toast('');
+    if (a.kind === 'newjob') draft.current = undefined;
+    else if (dialog?.kind === 'newjob' && !dialog.pending) draft.current = dialog;
     set({ mac: '', values: {}, ...a, id: ++count.current });
   };
-  const shut = () => set(undefined);
+  const shut = () => {
+    set(draft.current);
+    draft.current = undefined;
+  };
+  /** Closes the dialog and forgets the half-written job too. */
+  const drop = () => {
+    draft.current = undefined;
+    set(undefined);
+  };
   const patch = (id: number, more: Partial<DialogState>) => setDialog((d) => (d?.id === id ? { ...d, ...more } : d));
 
   /** Runs an action that needs no dialog. */
@@ -106,7 +118,7 @@ export function useDialog(initial: DialogState | undefined, toast: (text: string
     );
   }
 
-  return { dialog, ask, shut, patch, run, submit };
+  return { dialog, ask, shut, drop, patch, run, submit };
 }
 
 type Dialogs = ReturnType<typeof useDialog>;

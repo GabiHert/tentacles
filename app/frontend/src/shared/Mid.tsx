@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 /** Text on one line, cut in the middle when it does not fit: the end of a
  *  command or an image says as much as its start. All of it stays readable by
- *  VoiceOver, and shows on hover. */
-export function Mid({ text, mono }: { text: string; mono?: boolean }) {
+ *  VoiceOver, and shows on hover, as `title` when there is more to say. */
+export function Mid({ text, mono, title }: { text: string; mono?: boolean; title?: string }) {
   const box = useRef<HTMLSpanElement>(null);
   const [cut, setCut] = useState<string>();
 
@@ -45,7 +45,7 @@ export function Mid({ text, mono }: { text: string; mono?: boolean }) {
   }, [text]);
 
   return (
-    <span className={mono ? 'mid mono' : 'mid'} ref={box} title={cut && text}>
+    <span className={mono ? 'mid mono' : 'mid'} ref={box} title={title ?? (cut && text)}>
       <span data-shown aria-hidden={cut ? true : undefined}>{cut ?? text}</span>
       {cut && <span className="vh">{text}</span>}
     </span>

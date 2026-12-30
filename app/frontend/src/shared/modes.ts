@@ -35,7 +35,7 @@ export function look(mac: Mac, state: Pick<State, 'now'>): Look {
       return {
         kind, label: 'Maintenance', live: true, runs: true, warn: true,
         why: mac.lidClosed ? `Guard paused until ${until}` : `Lid open, paused until ${until}`,
-        title: `Maintenance until ${until}`, text: 'Opening the lid stops nothing. The guard comes back on its own.',
+        title: `Maintenance until ${until}`, text: `${mac.lidClosed ? 'Opening the lid' : 'The open lid'} stops nothing. The guard comes back on its own.`,
       };
     case 'lid':
       return { kind, label: 'Stopped', why: 'Lid open, in use by its owner', live: true, runs: false, title: 'Stopped: the lid is open', text: 'Its owner may be using it. Close the lid, on the charger, to send jobs.' };

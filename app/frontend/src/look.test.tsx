@@ -1,6 +1,6 @@
 // The octopus and its arms: how many are drawn, which are new, the signs, the
 // names, text cut in the middle and the new job written in the page.
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Job, Mac, State } from './api';
 import { Popover } from './popover/Popover';
@@ -258,5 +258,37 @@ describe('the Mac’s numbers', () => {
     lacks('jobs@office-mac.local');
     await click('Settings');
     has('jobs@office-mac.local');
+  });
+});
+
+describe('nothing is lost', () => {
+  const same = (name: string) => job(name, 'make', 'api', 'running', 3);
+
+  it('tells apart the buttons of two jobs with the same command', () => {
+    mount((s) => <Popover state={s} />, state({ macs: [office({ jobs: [same('a'), same('b')] })] }));
+    expect(screen.getAllByRole('button', { name: /^Cancel, make/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['Cancel, make, 1 of 2', 'Cancel, make, 2 of 2']);
+  });
+
+  it('has the full image name on a row', () => {
+    mount((s) => <Popover state={s} />, state({ macs: [office({ jobs: [{ ...same('a'), image: 'registry.example.com/team/builder:2.4' }] })] }));
+    expect(screen.getByTitle('registry.example.com/team/builder:2.4').textContent).toBe('api, builder:2.4');
+  });
+
+  it('keeps the newest finished job on the Overview while the others only wait', async () => {
+    const w = mount((s) => <Window state={s} />, state({ macs: [office({ jobs: [queued('w', 'waiting', 'x'), job('d', 'make done', 'api', 'succeeded', 5)] })] }), { output: () => ({ text: 'its output' }) });
+    await act(async () => {});
+    has('make done');
+    has('its output');
+    expect(w.sent('output')).toEqual([expect.objectContaining({ job: 'd' })]);
+  });
+
+  it('gives a half-written new job back after another question', async () => {
+    mount((s) => <Window state={s} />, state({ macs: [office({ jobs: [same('a')] })] }), { output: () => ({ text: '' }) });
+    await click('New job');
+    await type('Command', 'npm test');
+    await click('Cancel', 0);
+    has('Cancel this job?');
+    await click('Keep running');
+    expect((screen.getByLabelText('Command') as HTMLInputElement).value).toBe('npm test');
   });
 });

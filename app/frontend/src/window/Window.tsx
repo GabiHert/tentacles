@@ -4,7 +4,7 @@ import { Setup, type SetupInitial } from '../setup/Setup';
 import { Arms } from '../shared/Arms';
 import { useCall } from '../shared/context';
 import { codeOf, errorText } from '../shared/errors';
-import { ARMS, drawn, liveJobs } from '../shared/jobs';
+import { ARMS, drawn, isLive, liveJobs } from '../shared/jobs';
 import { Mid } from '../shared/Mid';
 import { look } from '../shared/modes';
 import { Octo } from '../shared/Octo';
@@ -48,7 +48,10 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
   const l = mac && look(mac, state);
   const jobs = mac ? mac.jobs : [];
   const live = mac && l?.live ? liveJobs(mac) : [];
-  const hands = mac && l?.live ? drawn(mac, ARMS.window) : [];
+  const arms = mac && l?.live ? drawn(mac, ARMS.window) : [];
+  // While jobs only wait, the newest one that is over keeps its place, with its output.
+  const over = live.length && live.every((j) => j.state === 'waiting') ? jobs.find((j) => !isLive(j)) : undefined;
+  const hands = over ? [...arms, over] : arms;
   // The Jobs tab shows the output of the chosen job; the Overview, that of the
   // chosen arm, or else of the first one that had its turn.
   const chosen = jobs.find((j) => j.name === picked) ?? jobs[0];
@@ -84,7 +87,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
     setView(show.view);
     setFrom(undefined);
     setToast('');
-    dialogs.shut();
+    dialogs.drop();
     if (show.mac) setAlias(show.mac);
     if (show.tab) setTab(show.tab);
     if (show.job) setPicked(show.job);
@@ -104,7 +107,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
 
   const inline = dialog?.kind === 'newjob' && view === 'mac' && tab === 'overview' && dialog.mac === mac?.alias;
   // Going elsewhere leaves the new job unwritten.
-  const leave = () => { if (inline) dialogs.shut(); setToast(''); };
+  const leave = () => { if (inline) dialogs.drop(); setToast(''); };
   const go = (name: string) => () => { leave(); setAlias(name); setView('mac'); };
   const direct = <T extends Parameters<typeof run>[0]>(send: T) => run(send, mac?.alias);
 
@@ -240,12 +243,12 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
                 <>
                   <Arms
                     key={mac.alias} large name={mac.alias} on={l.runs} jobs={hands} now={state.now} chosen={inline ? undefined : held?.name} choose={setPicked}
-                    more={live.length ? live.length - hands.length : 0} showMore={() => { leave(); setTab('jobs'); }}
+                    more={live.length ? live.length - arms.length : 0} showMore={() => { leave(); setTab('jobs'); }}
                     output={(job) => { leave(); setPicked(job.name); setTab('jobs'); }}
                     cancel={(job) => ask({ kind: 'cancel', mac: mac.alias, job: job.name })}
                   >
                     <h1>{mac.alias}</h1>
-                    <p>{l.kind !== 'working' ? l.why || l.label : `${l.why}. ${live.some((j) => j.state !== 'waiting') ? 'Opening the lid stops everything at once.' : 'Ready for a job.'}`}</p>
+                    {!l.title && <p>{`${l.why}. ${live.some((j) => j.state !== 'waiting') ? 'Opening the lid stops everything at once.' : 'Ready for a job.'}`}</p>}
                   </Arms>
                   <div className="under-arms">
                     {l.live && !hands.length && !inline && (

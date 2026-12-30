@@ -229,6 +229,7 @@ function Details({ mac, look: l, now, chosen, choose, confirm, setConfirm, run, 
         )}
       >
         <h1><Mid text={mac.alias} /></h1>
+        {l.kind === 'working' && <span className="vh">{l.label}</span>}
         {l.kind !== 'working' && <span className={`pop-state ${l.kind === 'keychanged' ? 'c-bad' : l.warn ? 'c-warn' : 'c-mute'}`}><Sign mac={l.kind} />{l.label}</span>}
       </Arms>
       {broken && (
