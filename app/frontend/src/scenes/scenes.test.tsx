@@ -1,40 +1,59 @@
-// Every board of the design has a scene, with the same words in the same order.
+// words.json holds what every scene says, so no word changes unnoticed. After a
+// change that is meant, write it again and read the difference:
+//
+//   UPDATE_WORDS=1 npx vitest run src/scenes/scenes.test.tsx
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import axe from 'axe-core';
 import { act, render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import designText from './design-text.json';
+import { afterAll, describe, expect, it } from 'vitest';
 import { additions, scenes } from './scenes';
 
-/** Text and accessible names in document order, as scripts/design-text.mjs reads them. */
+const file = join(import.meta.dirname, 'words.json');
+const update = !!process.env.UPDATE_WORDS;
+const all = [...scenes, ...additions];
+const written: Record<string, string> = {};
+const kept = (): Record<string, string> => JSON.parse(readFileSync(file, 'utf8'));
+
+/** What a scene shows and what it tells a screen reader, in document order:
+ *  text, then [accessible name], {title} and =what a field holds. */
 function words(root: Element): string {
-  const parts: string[] = [];
+  let out = '';
   const walk = (n: Node) => {
-    if (n.nodeType === 3) return void parts.push((n as Text).data);
+    if (n.nodeType === 3) return void (out += (n as Text).data);
     if (!(n instanceof Element)) return;
+    out += ' ';
     const label = n.getAttribute('aria-label');
-    // A button with words may carry a longer name, which the design does not draw.
-    if (label && !(n instanceof HTMLButtonElement && n.textContent?.trim())) parts.push(label);
-    if (n instanceof HTMLInputElement && n.type !== 'checkbox') parts.push(n.value);
+    const title = n.getAttribute('title');
+    if (label) out += `[${label}] `;
+    if (title) out += `{${title}} `;
+    if (n instanceof HTMLInputElement && n.type !== 'checkbox' && n.value) out += `=${n.value} `;
     n.childNodes.forEach(walk);
+    out += ' ';
   };
   walk(root);
-  return parts.join('').replace(/\s+/g, '');
+  return out.replace(/\s+/g, ' ').trim();
 }
 
-describe('scenes', () => {
-  it('cover every board', () => {
-    expect(scenes.map((s) => s.name).sort()).toEqual(Object.keys(designText).sort());
+describe('the words of every scene', () => {
+  afterAll(() => {
+    if (update) writeFileSync(file, JSON.stringify(written, null, 1) + '\n');
   });
 
-  it.each(scenes)('$name says what the design says', async (scene) => {
+  it.skipIf(update)('are kept for each scene, and for no other', () => {
+    expect(Object.keys(kept())).toEqual(all.map((s) => s.name));
+  });
+
+  it.each(all)('$name says what it said', async (scene) => {
     const { container } = render(scene.render());
     await act(async () => {});
-    expect(words(container)).toBe((designText as Record<string, string>)[scene.name]!.replace(/\s+/g, ''));
+    written[scene.name] = words(container);
+    if (!update) expect(written[scene.name]).toBe(kept()[scene.name]);
   });
 });
 
 describe('accessibility', () => {
-  it.each([...scenes, ...additions])('axe finds nothing serious in $name', async (scene) => {
+  it.each(all)('axe finds nothing serious in $name', async (scene) => {
     const { container } = render(scene.render());
     await act(async () => {});
     const found = await axe.run(container, { rules: { 'color-contrast': { enabled: false } } });

@@ -232,7 +232,7 @@ const manyMacs = state({ macs: [
 export const additions: Scene[] = [
   overview('AddedWinContainer', containers),
   popQueue('AddedPopContainer', containers),
-  jobsTab('AddedWinRunAgain', boxedDone, { dialog: runAgain }),
+  overview('AddedWinRunAgain', boxedDone, { dialog: runAgain }),
   overview('AddedWinQueue', two),
   overview('AddedWinPaused', paused),
   jobsTab('AddedWinMore', many, { job: 'w1' }),
