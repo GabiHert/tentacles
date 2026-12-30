@@ -240,7 +240,7 @@ export function Window({ state, initial = {} }: { state: State; initial?: Window
                 <>
                   <Arms
                     key={mac.alias} large name={mac.alias} on={l.runs} jobs={hands} now={state.now} chosen={inline ? undefined : held?.name} choose={setPicked}
-                    more={live.length ? live.length - hands.length : 0} showMore={() => setTab('jobs')}
+                    more={live.length ? live.length - hands.length : 0} showMore={() => { leave(); setTab('jobs'); }}
                     output={(job) => { leave(); setPicked(job.name); setTab('jobs'); }}
                     cancel={(job) => ask({ kind: 'cancel', mac: mac.alias, job: job.name })}
                   >
