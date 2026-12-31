@@ -261,13 +261,20 @@ func (r Client) sudo(ctx context.Context, cmd string) error {
 	if _, err := r.forwarded(ctx, "mkdir -p .cache; [ ! -S /var/run/tentacles.sock ] || "+tentaclesBin+" off"); err != nil {
 		return err
 	}
-	errOut := &tail{max: 64 << 10}
-	cp := exec.CommandContext(ctx, "scp", append(append([]string{"-q"}, options()...), bin, string(r.Host)+":"+staged)...)
-	cp.Stderr, cp.WaitDelay = errOut, waitDelay
-	err = cp.Run()
-	r.print(errOut.String())
+	// Only the program may take a cable. The password goes the usual way.
+	var said string
+	err = r.repeatable().over(ctx, func(ctx context.Context, via route) (string, error) {
+		errOut := &tail{max: 64 << 10}
+		args := append(append([]string{"-q"}, via.options()...), options()...)
+		cp := exec.CommandContext(ctx, "scp", append(args, bin, string(r.Host)+":"+staged)...)
+		cp.Stderr, cp.WaitDelay = errOut, waitDelay
+		err := copyError(cp.Run(), errOut.String())
+		said = errOut.String()
+		return said, err
+	})
+	r.print(said)
 	if err != nil {
-		return fmt.Errorf("copying the binary failed: %w", copyError(err, errOut.String()))
+		return fmt.Errorf("copying the binary failed: %w", err)
 	}
 	command := "./" + staged + " " + cmd + " --user " + Quote(user)
 	if r.Password == nil {

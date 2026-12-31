@@ -64,7 +64,7 @@ func TestUpload(t *testing.T) {
 	if err := exec.Command("git", "-C", src, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
-	args, err := uploadArgs(t.Context(), src, dst+"/")
+	args, err := uploadArgs(t.Context(), src, dst+"/", route{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -43,11 +43,15 @@ func (t *tail) String() string { return string(t.b) }
 
 // capture runs a script there and prints nothing.
 func (r Client) capture(ctx context.Context, script string) (stdout, stderr string, err error) {
-	out, errOut := &tail{max: maxReply}, &tail{max: 64 << 10}
-	c := r.ssh(ctx, script)
-	c.Stdout, c.Stderr = out, errOut
-	err = classify(c.Run(), errOut.String())
-	return out.String(), errOut.String(), err
+	err = r.over(ctx, func(ctx context.Context, via route) (string, error) {
+		out, errOut := &tail{max: maxReply}, &tail{max: 64 << 10}
+		c := r.command(ctx, via, script)
+		c.Stdout, c.Stderr = out, errOut
+		err := classify(c.Run(), errOut.String())
+		stdout, stderr = out.String(), errOut.String()
+		return stderr, err
+	})
+	return stdout, stderr, err
 }
 
 // print shows what a command wrote aside, where the command line expects it.
@@ -72,7 +76,7 @@ func (r Client) forwarded(ctx context.Context, script string) (string, error) {
 
 // Report asks the Mac how it is doing.
 func (r Client) Report(ctx context.Context) (*report.Report, error) {
-	out, stderr, err := r.capture(ctx, tentaclesBin+" report")
+	out, stderr, err := r.repeatable().capture(ctx, tentaclesBin+" report")
 	if err != nil {
 		// Killed by us: its exit code says nothing about the Mac.
 		switch ctx.Err() {
@@ -97,7 +101,7 @@ func (r Client) Report(ctx context.Context) (*report.Report, error) {
 // Output returns the last lines a job printed; a tail of 0 means all of them,
 // up to a few megabytes.
 func (r Client) Output(ctx context.Context, name string, lines int) (string, error) {
-	out, _, err := r.capture(ctx, job("logs", fmt.Sprintf("--tail=%d", lines), "--follow=false", "--", name))
+	out, _, err := r.repeatable().capture(ctx, job("logs", fmt.Sprintf("--tail=%d", lines), "--follow=false", "--", name))
 	return out, err
 }
 
@@ -199,7 +203,8 @@ func (r Client) startJob(ctx context.Context, cmd []string, wait bool) (q report
 		}
 		box = []string{"--image=" + r.Image, "--containers=" + known}
 	}
-	out, said, err := r.capture(ctx, job("reserve", slices.Concat(box, memory, []string{project})...))
+	// A place cut off before it was named here is never used, and is given up.
+	out, said, err := r.repeatable().capture(ctx, job("reserve", slices.Concat(box, memory, []string{project})...))
 	if err != nil && r.Image != "" && (unknown(said, "reserve") || strings.Contains(said, "not defined: -image")) {
 		return q, "", errNoImages()
 	}
@@ -222,7 +227,7 @@ func (r Client) startJob(ctx context.Context, cmd []string, wait bool) (q report
 	forget := func() {
 		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		_, _, _ = r.capture(undo, job("forget", place.Name))
+		_, _, _ = r.repeatable().capture(undo, job("forget", place.Name))
 	}
 	said, err = r.upload(ctx, dir, place.Folder)
 	warnings.WriteString(said)
@@ -237,7 +242,11 @@ func (r Client) startJob(ctx context.Context, cmd []string, wait bool) (q report
 	if r.Image != "" && wait {
 		flags = append(flags, "--wait")
 	}
-	out, said, err = r.capture(ctx, job("queue", append(append(flags, "--", place.Name), cmd...)...))
+	queue := job("queue", append(append(flags, "--", place.Name), cmd...)...)
+	out, said, err = r.capture(ctx, queue)
+	if r.cut(err) && ctx.Err() == nil {
+		out, said, err = r.queueAgain(ctx, place.Name, queue)
+	}
 	warnings.WriteString(said)
 	if err != nil {
 		// Cut off, it may or may not have got in line: it is left as it is.
@@ -254,6 +263,33 @@ func (r Client) startJob(ctx context.Context, cmd []string, wait bool) (q report
 	return q, warnings.String(), nil
 }
 
+// cut says that a cable failed in the middle of a command, which may have run.
+func (r Client) cut(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.cable
+}
+
+// queueAgain finishes a "job queue" whose answer was lost with the cable. The
+// other Mac takes each name once, so the job can neither get in line twice nor
+// be left out: if it says the job is there already, it is asked how it is.
+func (r Client) queueAgain(ctx context.Context, name, queue string) (stdout, stderr string, err error) {
+	r.noCable = true
+	stdout, stderr, err = r.capture(ctx, queue)
+	if err == nil || !strings.Contains(stderr, "already in line") {
+		return stdout, stderr, err
+	}
+	q := report.Queued{Name: name, State: "waiting"}
+	if got, err := r.Report(ctx); err == nil {
+		for _, j := range got.Jobs {
+			if j.Name == name {
+				q.State, q.Why = j.State, j.Why
+			}
+		}
+	}
+	b, err := json.Marshal(q)
+	return string(b), "", err
+}
+
 // startOneAtATime is for a Mac of the version before: it runs one job, and
 // refuses while one runs.
 func (r Client) startOneAtATime(ctx context.Context, dir, project string, cmd []string) (q report.Queued, stderr string, err error) {
@@ -261,7 +297,7 @@ func (r Client) startOneAtATime(ctx context.Context, dir, project string, cmd []
 	if r.Memory > 0 {
 		warnings.WriteString("tentacles: --memory was ignored: that Mac runs one job at a time until it is updated\n")
 	}
-	_, said, err := r.capture(ctx, job("ready", project))
+	_, said, err := r.repeatable().capture(ctx, job("ready", project))
 	warnings.WriteString(said)
 	if err != nil {
 		return q, warnings.String(), err
@@ -282,22 +318,32 @@ func (r Client) startOneAtATime(ctx context.Context, dir, project string, cmd []
 
 // upload mirrors the project folder into a folder there.
 func (r Client) upload(ctx context.Context, dir, folder string) (stderr string, err error) {
-	args, err := uploadArgs(ctx, dir, string(r.Host)+":"+folder+"/")
+	stderr, err = r.rsync(ctx, func(via route) ([]string, error) {
+		return uploadArgs(ctx, dir, string(r.Host)+":"+folder+"/", via)
+	})
 	if err != nil {
-		return "", err
-	}
-	if stderr, err = rsync(ctx, args); err != nil {
 		return stderr, fmt.Errorf("copying the project failed: %w", err)
 	}
 	return stderr, nil
 }
 
-func rsync(ctx context.Context, args []string) (stderr string, err error) {
-	errOut := &tail{max: 64 << 10}
-	c := exec.CommandContext(ctx, "rsync", args...)
-	c.Stderr, c.WaitDelay = errOut, waitDelay
-	err = copyError(c.Run(), errOut.String())
-	return errOut.String(), err
+// rsync copies files. Cut off with a cable, it goes on the usual way: the
+// files that arrived whole stay, and the one that was on its way, which rsync
+// keeps under another name until it is whole, is sent again.
+func (r Client) rsync(ctx context.Context, args func(route) ([]string, error)) (stderr string, err error) {
+	err = r.repeatable().over(ctx, func(ctx context.Context, via route) (string, error) {
+		a, err := args(via)
+		if err != nil {
+			return "", err
+		}
+		errOut := &tail{max: 64 << 10}
+		c := exec.CommandContext(ctx, "rsync", a...)
+		c.Stderr, c.WaitDelay = errOut, waitDelay
+		err = copyError(c.Run(), errOut.String())
+		stderr = errOut.String()
+		return stderr, err
+	})
+	return stderr, err
 }
 
 // CancelJob stops a job and keeps its output.
@@ -314,13 +360,13 @@ func (r Client) Cancel(ctx context.Context, name string) error {
 
 // CleanJobs deletes finished jobs and, if asked, the project copies.
 func (r Client) CleanJobs(ctx context.Context, projects bool) error {
-	_, _, err := r.capture(ctx, job("clean", fmt.Sprintf("--projects=%t", projects)))
+	_, _, err := r.repeatable().capture(ctx, job("clean", fmt.Sprintf("--projects=%t", projects)))
 	return err
 }
 
 // Clean is CleanJobs for the command line.
 func (r Client) Clean(ctx context.Context, projects bool) error {
-	_, err := r.forwarded(ctx, job("clean", fmt.Sprintf("--projects=%t", projects)))
+	_, err := r.repeatable().forwarded(ctx, job("clean", fmt.Sprintf("--projects=%t", projects)))
 	return err
 }
 
@@ -362,7 +408,7 @@ func (r Client) pull(ctx context.Context, project, path string) (stderr string, 
 	if r.Job != "" {
 		args = append([]string{"--job=" + r.Job}, args...)
 	}
-	out, said, err := r.capture(ctx, job("folder", args...))
+	out, said, err := r.repeatable().capture(ctx, job("folder", args...))
 	switch {
 	case err != nil && unknown(said, "folder"): // an older Mac has one folder per project
 		said = ""
@@ -388,8 +434,10 @@ func (r Client) pull(ctx context.Context, project, path string) (stderr string, 
 	if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(path)), 0o755); err != nil {
 		return "", err
 	}
-	copied, err := rsync(ctx, []string{"-az", "-e", remoteShell(),
-		string(r.Host) + ":" + folder + "/" + path, filepath.Join(dir, filepath.Dir(path)) + "/"})
+	copied, err := r.rsync(ctx, func(via route) ([]string, error) {
+		return []string{"-az", "-e", remoteShell(via),
+			string(r.Host) + ":" + folder + "/" + path, filepath.Join(dir, filepath.Dir(path)) + "/"}, nil
+	})
 	return said + copied, err
 }
 

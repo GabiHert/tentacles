@@ -97,26 +97,32 @@ type Client struct {
 	// Binary is the tentacles command to copy there and to answer ssh's
 	// password question; empty means the program that is running.
 	Binary string
+	// Connected, when set, is called with the way that worked each time a
+	// command got an answer.
+	Connected func(Connection)
+
+	again   bool // see repeatable
+	noCable bool // one just failed
 }
 
-func (r Client) ssh(ctx context.Context, script string) *exec.Cmd {
-	args := []string{"-n"}
-	args = append(args, options()...)
-	c := exec.CommandContext(ctx, "ssh", append(args, string(r.Host), script)...)
-	c.Stderr = r.Err
-	c.WaitDelay = waitDelay
-	return c
-}
-
+// show runs a script there and prints as it goes. With r.again, what a second
+// run prints again is left out, so it must print the same from the start.
 func (r Client) show(ctx context.Context, script string) error {
-	c := r.ssh(ctx, script)
-	c.Stdout = r.Out
-	return explain(c.Run())
-}
-
-func (r Client) read(ctx context.Context, script string) (string, error) {
-	out, err := r.ssh(ctx, script).Output()
-	return strings.TrimSpace(string(out)), explain(err)
+	out := &resuming{w: io.Discard}
+	if r.Out != nil {
+		out.w = r.Out
+	}
+	return r.over(ctx, func(ctx context.Context, via route) (string, error) {
+		out.restart()
+		said := &tail{max: 64 << 10}
+		c := r.command(ctx, via, script)
+		c.Stdout, c.Stderr = out, said
+		if r.Err != nil {
+			c.Stderr = io.MultiWriter(r.Err, said)
+		}
+		err := classify(c.Run(), said.String())
+		return said.String(), err
+	})
 }
 
 // relay runs c, prints what it wrote to stderr and reads it too, to tell
@@ -131,36 +137,35 @@ func (r Client) relay(c *exec.Cmd) error {
 
 // Control runs on, off or status there.
 func (r Client) Control(ctx context.Context, cmd string) error {
-	c := r.ssh(ctx, tentaclesBin+" "+cmd)
-	c.Stdout = r.Out
-	return r.relay(c)
+	out, err := r.repeatable().forwarded(ctx, tentaclesBin+" "+cmd)
+	if r.Out != nil {
+		io.WriteString(r.Out, out)
+	}
+	return err
 }
 
 // OnIfClosed is Control "on" for someone who is not there: the daemon of that
 // Mac ends maintenance only if its lid is closed. ErrLidOpen means it may be
 // open, and that nothing changed.
 func (r Client) OnIfClosed(ctx context.Context) error {
-	errOut := &tail{max: 64 << 10}
-	c := r.ssh(ctx, tentaclesBin+" on --if-closed")
-	c.Stdout, c.Stderr = r.Out, errOut
-	err := c.Run()
-	r.print(errOut.String())
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == report.LidOpenExit {
-		return failure(ErrLidOpen, lastLine(errOut.String()))
+	out, err := r.repeatable().forwarded(ctx, tentaclesBin+" on --if-closed")
+	if r.Out != nil {
+		io.WriteString(r.Out, out)
 	}
-	return classify(err, errOut.String())
+	var e *Error
+	if errors.As(err, &e) && e.code == report.LidOpenExit {
+		return failure(ErrLidOpen, e.Detail)
+	}
+	return err
 }
 
 // Mode is a short description of whether that Mac can take jobs now.
 func (r Client) Mode(ctx context.Context) string {
-	c := r.ssh(ctx, tentaclesBin+" status")
-	c.Stderr = nil
-	out, err := c.Output()
+	out, _, err := r.repeatable().capture(ctx, tentaclesBin+" status")
 	if err != nil {
 		return "no answer"
 	}
-	first, _, _ := strings.Cut(string(out), "\n")
+	first, _, _ := strings.Cut(out, "\n")
 	return strings.TrimPrefix(first, "mode: ")
 }
 
@@ -196,9 +201,9 @@ func ignoreRules(gitignore string) []string {
 }
 
 // remoteShell is the ssh that rsync uses. rsync splits it at spaces.
-func remoteShell() string {
+func remoteShell(via route) string {
 	words := []string{"ssh"}
-	for _, a := range options() {
+	for _, a := range append(via.options(), options()...) {
 		if strings.Contains(a, " ") {
 			a = "'" + a + "'"
 		}
@@ -208,8 +213,8 @@ func remoteShell() string {
 }
 
 // uploadArgs mirrors dir to dest without secrets, git data or ignored files.
-func uploadArgs(ctx context.Context, dir, dest string) ([]string, error) {
-	args := []string{"-az", "--delete", "-e", remoteShell(),
+func uploadArgs(ctx context.Context, dir, dest string, via route) ([]string, error) {
+	args := []string{"-az", "--delete", "-e", remoteShell(via),
 		"--exclude=.git", "--exclude=.env*", "--exclude=node_modules"}
 	b, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -257,14 +262,40 @@ func job(cmd string, args ...string) string {
 }
 
 // Jobs lists running and finished jobs.
-func (r Client) Jobs(ctx context.Context) error { return r.show(ctx, job("list")) }
+func (r Client) Jobs(ctx context.Context) error {
+	out, err := r.repeatable().forwarded(ctx, job("list"))
+	if r.Out != nil {
+		io.WriteString(r.Out, out)
+	}
+	return err
+}
+
+// latest is the job that Logs shows without a name, or empty.
+func (r Client) latest(ctx context.Context) string {
+	got, err := r.Report(ctx)
+	if err != nil || len(got.Jobs) == 0 {
+		return ""
+	}
+	for _, j := range got.Jobs {
+		if !j.Started.IsZero() {
+			return j.Name
+		}
+	}
+	return got.Jobs[0].Name
+}
 
 // Logs prints a job's output, or the latest job's when name is empty.
 func (r Client) Logs(ctx context.Context, name string, tail int, follow bool) error {
+	if name == "" && r.route(ctx).wired() {
+		// Named now, so that it is still the same job after a cable is pulled out.
+		name = r.latest(ctx)
+	}
 	args := []string{fmt.Sprintf("--tail=%d", tail), fmt.Sprintf("--follow=%t", follow)}
 	if name != "" {
 		args = append(args, "--", name)
 	}
+	// The whole output starts the same every time; its last lines do not.
+	r.again = name != "" && tail == 0
 	return r.show(ctx, job("logs", args...))
 }
 
@@ -342,9 +373,7 @@ func (r Client) Setup(ctx context.Context) error {
 }
 
 func (r Client) reachable(ctx context.Context) bool {
-	c := r.ssh(ctx, "true")
-	c.Stderr = nil
-	return c.Run() == nil
+	return r.command(ctx, route{}, "true").Run() == nil // the way the password then takes
 }
 
 const extensionDir = `"$HOME/.tentacles/extensions"`

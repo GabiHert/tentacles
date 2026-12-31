@@ -29,6 +29,8 @@ type Error struct {
 	Kind   error  // one of the above, or nil
 	Detail string // the last line it printed
 	text   string
+	code   int  // its exit code, or 0
+	cable  bool // the cable failed in the middle, and it was not run again
 }
 
 func (e *Error) Error() string { return e.text }
@@ -69,7 +71,8 @@ func classify(err error, stderr string) error {
 	if !errors.As(err, &exit) {
 		return err
 	}
-	e := &Error{Detail: lastLine(stderr), text: fmt.Sprintf("the command failed on the other Mac (exit code %d)", exit.ExitCode())}
+	e := &Error{Detail: lastLine(stderr), code: exit.ExitCode(),
+		text: fmt.Sprintf("the command failed on the other Mac (exit code %d)", exit.ExitCode())}
 	switch {
 	case exit.ExitCode() == 255:
 		e.Kind, e.text = ErrNoAnswer, ErrNoAnswer.Error()
