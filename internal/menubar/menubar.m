@@ -43,8 +43,9 @@ static WKWebView *findWebView(NSView *v) {
 
 // The octopus, on its grid of 16, as a template image so macOS colors it for
 // light, dark and highlighted menu bars. app/frontend/src/shared/Octo.tsx has
-// the same drawing.
-static void drawOctopus(NSRect r) {
+// the same drawing. While it works, its arms sway through the poses in turn.
+enum { Poses = 4 };
+static void drawOctopus(NSRect r, int pose) {
 	NSAffineTransform *t = [NSAffineTransform transform];
 	[t translateXBy:r.origin.x yBy:r.origin.y + r.size.height];
 	[t scaleXBy:r.size.width / 16 yBy:-r.size.height / 16];
@@ -53,8 +54,12 @@ static void drawOctopus(NSRect r) {
 	[NSColor.blackColor set];
 	// Each line ends at a point without a coordinate.
 	const CGFloat end = -1;
-	const CGFloat arms[] = {4.2, 8, 4.2, 9.8, 2.4, 11.6, 1, 11.6, 1, 9.8, end, 11.8, 8, 11.8, 9.8, 13.6, 11.6, 15, 11.6, 15, 9.8, end,
-		6.5, 8.5, 6.5, 12, 4.3, 14.2, 3, 14.2, end, 9.5, 8.5, 9.5, 12, 11.7, 14.2, 13, 14.2, end};
+	// An outer arm curls up or down; an inner one reaches out or comes in.
+	BOOL leftDown = pose == 1, rightDown = pose == 3;
+	CGFloat lx = rightDown ? 1 : 0, rx = leftDown ? 1 : 0;
+	const CGFloat arms[] = {4.2, 8, 4.2, 9.8, 2.4, 11.6, 1, 11.6, 1, leftDown ? 13.4 : 9.8, end,
+		11.8, 8, 11.8, 9.8, 13.6, 11.6, 15, 11.6, 15, rightDown ? 13.4 : 9.8, end,
+		6.5, 8.5, 6.5, 12 + lx, 4.3 + lx, 14.2, 3 + lx, 14.2, end, 9.5, 8.5, 9.5, 12 + rx, 11.7 - rx, 14.2, 13 - rx, 14.2, end};
 	const CGFloat head[] = {5.5, 0.5, 10.5, 0.5, 13.5, 3.5, 13.5, 7, 11.5, 9, 4.5, 9, 2.5, 7, 2.5, 3.5, end,
 		3.5, 6, 3.5, 7, 5.5, 7, 5.5, 6, end, 10.5, 6, 10.5, 7, 12.5, 7, 12.5, 6, end};
 	NSBezierPath *(^path)(const CGFloat *, int, BOOL) = ^(const CGFloat *p, int n, BOOL closed) {
@@ -243,38 +248,60 @@ void mbStart(const char *popoverURL, int width, int height) {
 	onMain(^{ [bar start:url size:NSMakeSize(width, height)]; });
 }
 
+// What the icon shows, for the timer that moves it.
+static struct { BOOL dot, working; int pose; } icon;
+static NSTimer *sway;
+
+static NSImage *iconImage(BOOL dot, int pose) {
+	NSImage *octopus = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect r) { drawOctopus(r, pose); return YES; }];
+	if (!dot) {
+		octopus.template = YES;
+		return octopus;
+	}
+	// A template image has one color, so the red dot needs a drawn icon.
+	NSStatusBarButton *b = bar.item.button;
+	return [NSImage imageWithSize:NSMakeSize(25, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
+		[NSGraphicsContext saveGraphicsState];
+		CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+		CGContextBeginTransparencyLayer(c, NULL);
+		[octopus drawInRect:NSMakeRect(0, 0, 18, 18)];
+		BOOL dark = [[b.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+		[(dark ? NSColor.whiteColor : NSColor.blackColor) set];
+		NSRectFillUsingOperation(NSMakeRect(0, 0, 18, 18), NSCompositingOperationSourceIn);
+		CGContextEndTransparencyLayer(c);
+		[NSGraphicsContext restoreGraphicsState];
+		[[NSColor colorWithSRGBRed:0.90 green:0.30 blue:0.20 alpha:1] set];
+		[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(19, 6, 6, 6)] fill];
+		return YES;
+	}];
+}
+
+// moveIcon takes the next pose, or goes back to rest. It keeps still when the
+// person asked for less motion, or when the Mac saves power.
+static void moveIcon(void) {
+	BOOL still = !icon.working || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || NSProcessInfo.processInfo.lowPowerModeEnabled;
+	int next = still ? 0 : (icon.pose + 1) % Poses;
+	if (next == icon.pose) return;
+	icon.pose = next;
+	bar.item.button.image = iconImage(icon.dot, icon.pose);
+}
+
 void mbSetIcon(int dimmed, int dot, int count, const char *label) {
 	NSString *say = @(label);
 	onMain(^{
-		CGFloat w = dot ? 25 : 18;
-		NSImage *(^octopus)(void) = ^{
-			return [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect r) { drawOctopus(r); return YES; }];
-		};
-		NSImage *img;
-		if (dot) {
-			// A template image has one color, so the red dot needs a drawn icon.
-			NSStatusBarButton *b = bar.item.button;
-			img = [NSImage imageWithSize:NSMakeSize(w, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
-				NSImage *o = octopus();
-				[NSGraphicsContext saveGraphicsState];
-				CGContextRef c = NSGraphicsContext.currentContext.CGContext;
-				CGContextBeginTransparencyLayer(c, NULL);
-				[o drawInRect:NSMakeRect(0, 0, 18, 18)];
-				BOOL dark = [[b.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
-				[(dark ? NSColor.whiteColor : NSColor.blackColor) set];
-				NSRectFillUsingOperation(NSMakeRect(0, 0, 18, 18), NSCompositingOperationSourceIn);
-				CGContextEndTransparencyLayer(c);
-				[NSGraphicsContext restoreGraphicsState];
-				[[NSColor colorWithSRGBRed:0.90 green:0.30 blue:0.20 alpha:1] set];
-				[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(19, 6, 6, 6)] fill];
-				return YES;
-			}];
-		} else {
-			img = octopus();
-			img.template = YES;
+		icon.dot = dot != 0;
+		icon.working = count > 0;
+		if (!icon.working) {
+			[sway invalidate];
+			sway = nil;
+			icon.pose = 0;
+		} else if (!sway) {
+			sway = [NSTimer timerWithTimeInterval:0.4 repeats:YES block:^(NSTimer *t) { moveIcon(); }];
+			sway.tolerance = 0.1;
+			[NSRunLoop.mainRunLoop addTimer:sway forMode:NSRunLoopCommonModes];
 		}
 		NSStatusBarButton *b = bar.item.button;
-		b.image = img;
+		b.image = iconImage(icon.dot, icon.pose);
 		b.imagePosition = count > 0 ? NSImageLeft : NSImageOnly;
 		b.title = count > 0 ? [NSString stringWithFormat:@" %d", count] : @"";
 		b.appearsDisabled = dimmed != 0;

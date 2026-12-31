@@ -73,7 +73,7 @@ func Start(popoverURL string, width, height int) {
 
 // Icon is what the octopus says.
 type Icon struct {
-	Jobs     int    // running now, shown as a number
+	Jobs     int    // running now, shown as a number; the arms move meanwhile
 	NeedsYou bool   // a red dot
 	Dimmed   bool   // no Mac takes jobs
 	Label    string // for VoiceOver and the tooltip

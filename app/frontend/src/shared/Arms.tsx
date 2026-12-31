@@ -1,6 +1,6 @@
 // A Mac drawn as an octopus at work: its head beside the name, and an arm for
 // each job. The waiting ones share a dotted line that has not reached the head.
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { Job } from '../api';
 import { duration, secondsBetween } from './format';
 import { canCancel, isLive } from './jobs';
@@ -64,6 +64,19 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
   const at = (i: number) => size / 2 + ((lines - 1) / 2 - Math.min(i, held)) * step;
   const tint = (job: Job) => (job.state === 'running' ? 's-run' : job.state === 'paused' ? 's-warn' : 's-off');
 
+  // While a job runs, a pulse goes from the head along its arm. An arm is drawn
+  // in pieces, one in each row it passes, so each piece knows how far down it is.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const top = box.current!.getBoundingClientRect().top + size;
+    for (const el of box.current!.querySelectorAll<HTMLElement>('.flow')) {
+      el.style.setProperty('--at', `${Math.round(el.getBoundingClientRect().top - top)}px`);
+    }
+  });
+  const flows = (job: Job) => (job.state === 'running' ? ' flow' : '');
+  // Arms side by side do not pulse in step.
+  const beat = (i: number) => ({ '--beat': `${(i * 47) % 140}px` }) as CSSProperties;
+
   // An arm reaches out only for a job that came while this was on screen.
   const seen = useRef<Set<string>>();
   const fresh = (job: Job) => !!seen.current && !seen.current.has(`${name}/${job.name}`);
@@ -76,25 +89,26 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
     return `${word}, ${job.command}${same.length > 1 ? `, ${same.indexOf(job) + 1} of ${same.length}` : ''}`;
   };
   return (
-    <div className={large ? 'arms large' : 'arms'} style={{ '--x': `${x}px` } as React.CSSProperties}>
+    <div ref={box} className={`arms${large ? ' large' : ''}${armed.some((j) => j.state === 'running') ? ' working' : ''}`} style={{ '--x': `${x}px` } as CSSProperties}>
       <div className="arms-head">
-        {armed.map((job, i) => holds(job) && <i key={job.name} className={`arm ${tint(job)}`} style={{ left: at(i), top: size * 0.8, bottom: 0 }} />)}
-        {armed.length ? <Head size={size} /> : <Octo size={large ? 56 : 36} off={!on} />}
+        {armed.map((job, i) => holds(job) && <i key={job.name} className={`arm ${tint(job)}${flows(job)}`} style={{ left: at(i), top: size * 0.8, bottom: 0, ...beat(i) }} />)}
+        {armed.length ? <Head size={size} working={armed.some((j) => j.state === 'running')} /> : <Octo size={large ? 56 : 36} off={!on} />}
         <div>{children}</div>
       </div>
       {jobs.length > 0 && (
-        <ul className="arms" aria-label={`Jobs on ${name}`} style={{ '--x': `${x}px` } as React.CSSProperties}>
+        <ul className="arms" aria-label={`Jobs on ${name}`} style={{ '--x': `${x}px` } as CSSProperties}>
           {jobs.map((job, i) => {
             const w = words(job, now);
             const mine = armed.includes(job);
             const from = i === held && held > 0 ? -pad - 6 : 0;
             return (
               <li key={job.name} style={{ paddingBlock: pad }} className={`row${chosen === job.name ? ' chosen' : ''}${fresh(job) ? ' new' : ''}`}>
-                {armed.slice(i + 1).map((later, k) => holds(later) && <i key={later.name} className={`arm ${tint(later)}`} style={{ left: at(i + 1 + k) }} />)}
+                {armed.slice(i + 1).map((later, k) => holds(later) && <i key={later.name} className={`arm ${tint(later)}${flows(later)}`} style={{ left: at(i + 1 + k), ...beat(i + 1 + k) }} />)}
                 {mine && !holds(job) && i < armed.length - 1 && <i className={`arm wait ${tint(job)}`} style={{ left: at(i), top: y - 7 }} />}
                 {mine && (
                   <svg className={`rail ${tint(job)}`} aria-hidden="true" width={x} height={y + 6}>
                     <path className={holds(job) ? undefined : 'wait'} d={`M${at(i)} ${from}V${y - 7}L${at(i) + 7} ${y}H${x - 20}`} />
+                    {flows(job) && <path className="flow pulse" style={beat(i)} d={`M${at(i)} ${from}V${y - 7}L${at(i) + 7} ${y}H${x - 20}`} />}
                   </svg>
                 )}
                 <Sign job={job.state} style={{ left: x - 19, top: y - 5 }} />
