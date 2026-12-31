@@ -127,10 +127,10 @@ input[type='checkbox'] { width: 16px; height: 16px; margin: 0; flex-shrink: 0; a
 /* A pulse is a light that moves in a lane laid over its arm: down, then across. */
 .lane { position: absolute; overflow: hidden; pointer-events: none; }
 .lane > b { position: absolute; left: 0; top: 0; background: var(--ink); will-change: transform; }
-.lane.down { width: 1.5px; margin-left: -0.75px; }
-.lane.down > b { width: 1.5px; height: 14px; transform: translateY(-14px); }
-.lane.across { height: 1.5px; margin-top: -0.75px; }
-.lane.across > b { width: 14px; height: 1.5px; transform: translateX(-14px); }
+.lane.down { width: 2.5px; margin-left: -1.25px; }
+.lane.down > b { width: 2.5px; height: 14px; transform: translateY(-14px); }
+.lane.across { height: 2.5px; margin-top: -1.25px; }
+.lane.across > b { width: 14px; height: 2.5px; transform: translateX(-14px); }
 @media (prefers-reduced-motion: no-preference) {
   .row-acts { transition: opacity 0.12s; }
   .working > .arms-head > .head { animation: sway 2.8s ease-in-out infinite; }

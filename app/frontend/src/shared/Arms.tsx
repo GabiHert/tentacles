@@ -62,7 +62,8 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
   const lines = held + (armed.length > held ? 1 : 0);
   const step = Math.min(large ? 9 : 6, (size - 8) / Math.max(1, lines - 1));
   // The first row takes the arm on the right and the last ones that on the left, so none cross.
-  const at = (i: number) => size / 2 + ((lines - 1) / 2 - Math.min(i, held)) * step;
+  // On whole pixels of a Retina screen, or its pieces would not look equally thick.
+  const at = (i: number) => Math.round((size / 2 + ((lines - 1) / 2 - Math.min(i, held)) * step - 0.75) * 2) / 2 + 0.75;
   const tint = (job: Job) => (job.state === 'running' ? 's-run' : job.state === 'paused' ? 's-warn' : 's-off');
 
   const box = useRef<HTMLDivElement>(null);
@@ -78,6 +79,11 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
     return arrived.current.get(job.name)!;
   };
   useEffect(() => { shown.current = true; }, []);
+  // Once is enough: a row that moves in the list must not reach out again.
+  const settle = (job: Job, row: HTMLElement) => {
+    arrived.current.set(job.name, false);
+    row.classList.remove('new');
+  };
 
   // With several rows, each button says which job it is for, also when two run the same command.
   const named = (word: string, job: Job) => {
@@ -99,7 +105,7 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
             const mine = armed.includes(job);
             const from = i === held && held > 0 ? -pad - 6 : 0;
             return (
-              <li key={job.name} style={{ paddingBlock: pad }} className={`row${chosen === job.name ? ' chosen' : ''}${fresh(job) ? ' new' : ''}`}>
+              <li key={job.name} onAnimationEnd={(e) => settle(job, e.currentTarget)} style={{ paddingBlock: pad }} className={`row${chosen === job.name ? ' chosen' : ''}${fresh(job) ? ' new' : ''}`}>
                 {armed.slice(i + 1).map((later, k) => holds(later) && <i key={later.name} className={`arm ${tint(later)}`} style={{ left: at(i + 1 + k) }} />)}
                 {mine && !holds(job) && i < armed.length - 1 && <i className={`arm wait ${tint(job)}`} style={{ left: at(i), top: y - 7 }} />}
                 {mine && (

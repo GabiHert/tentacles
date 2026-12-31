@@ -1,6 +1,6 @@
 // The octopus and its arms: how many are drawn, which are new, the signs, the
 // names, text cut in the middle and the new job written in the page.
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Job, Mac, State } from './api';
 import { Popover } from './popover/Popover';
@@ -329,5 +329,14 @@ describe('an arm that reaches out', () => {
     await p.update({ ...one([run('b'), run('a')]), rev: 9 });
     expect(arriving()).toEqual(['make b']);
     expect(all('li.row.new')[0]).toBe(row);
+  });
+
+  it('reaches out only once, also when its row moves in the list', async () => {
+    const p = popover(one([run('a')]));
+    await p.update(one([run('b'), run('a')]));
+    act(() => void fireEvent.animationEnd(all('li.row.new')[0]!));
+    expect(all('li.row.new')).toHaveLength(0);
+    await p.update(one([queued('b', 'paused', 'memory is short'), run('a')]));
+    expect(all('li.row.new')).toHaveLength(0);
   });
 });
