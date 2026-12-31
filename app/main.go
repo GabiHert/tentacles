@@ -28,6 +28,7 @@ import (
 	"tentacles/internal/menubar"
 	"tentacles/internal/native"
 	"tentacles/internal/update"
+	"tentacles/internal/wired"
 	"tentacles/skill"
 )
 
@@ -91,6 +92,7 @@ func run() error {
 		Visible:              a.visible,
 		LoginItem:            native.LoginItem,
 		SetLoginItem:         native.SetLoginItem,
+		UselessCable:         func() bool { return !demo && wired.Useless() },
 		NotificationsBlocked: native.NotificationsBlocked,
 		OpenURL:              native.OpenURL,
 		Reveal:               native.Reveal,

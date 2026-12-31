@@ -33,6 +33,7 @@ type Deps struct {
 	Reveal               func(path string) // shows a file in Finder
 	CopyText             func(string)
 	Offline              func() bool // nil looks at the network interfaces
+	UselessCable         func() bool // a cable to another Mac makes no network
 
 	Updater Updater    // nil: the app never updates
 	Claude  ClaudeApps // nil: no Claude app is installed
@@ -105,6 +106,7 @@ func (d *Deps) fill() {
 	def(&d.Reveal, func(string) {})
 	def(&d.CopyText, func(string) {})
 	def(&d.Offline, offline)
+	def(&d.UselessCable, func() bool { return false })
 	if d.Exe == "" {
 		d.Exe, _ = os.Executable()
 	}

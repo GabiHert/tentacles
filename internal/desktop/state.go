@@ -14,9 +14,11 @@ type State struct {
 	Now     time.Time `json:"now"`
 	Offline bool      `json:"offline"` // this Mac has no network
 	App     App       `json:"app"`
-	Macs    []Mac     `json:"macs"`
-	Claude  Claude    `json:"claude"`
-	Setup   *Setup    `json:"setup,omitempty"` // while a Mac is being added
+	// UselessCable is a cable to another Mac that makes no network.
+	UselessCable bool   `json:"uselessCable,omitempty"`
+	Macs         []Mac  `json:"macs"`
+	Claude       Claude `json:"claude"`
+	Setup        *Setup `json:"setup,omitempty"` // while a Mac is being added
 	// Show tells the window where to go, after a click in the popover or on a
 	// notification. It changes only when Show.ID does.
 	Show Show `json:"show"`
@@ -67,7 +69,10 @@ type Mac struct {
 	LidClosed        bool       `json:"lidClosed"`
 	OnCharger        bool       `json:"onCharger"`
 	MaintenanceUntil *time.Time `json:"maintenanceUntil,omitempty"`
-	LastSeen         *time.Time `json:"lastSeen,omitempty"`
+	// Connection is how it last answered: cable, wifi or network, which is
+	// neither for sure. Empty while it does not answer.
+	Connection string     `json:"connection,omitempty"`
+	LastSeen   *time.Time `json:"lastSeen,omitempty"`
 
 	Version string `json:"version,omitempty"` // without the v; empty if unknown
 	// VersionState is unknown, current, old, updating or failed.

@@ -30,7 +30,7 @@ export function look(mac: Mac, state: Pick<State, 'now'>): Look {
   const off = { kind, live: false, runs: false };
   switch (kind) {
     case 'working':
-      return { kind, label: 'Working', why: 'Lid closed, on charger', live: true, runs: true };
+      return { kind, label: 'Working', why: `Lid closed, on charger${mac.connection === 'cable' ? ', by cable' : ''}`, live: true, runs: true };
     case 'maintenance':
       return {
         kind, label: 'Maintenance', live: true, runs: true, warn: true,

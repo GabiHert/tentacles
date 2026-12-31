@@ -10,6 +10,7 @@ export interface State {
   rev: number;
   now: string;
   offline: boolean;
+  uselessCable?: boolean; // a cable to another Mac makes no network
   app: {
     version: string;
     update: {
@@ -46,6 +47,7 @@ export interface Mac {
   lidClosed: boolean;
   onCharger: boolean;
   maintenanceUntil?: string;
+  connection?: 'cable' | 'wifi' | 'network'; // how it last answered
   lastSeen?: string;
   version?: string;
   versionState: 'unknown' | 'current' | 'old' | 'updating' | 'failed';

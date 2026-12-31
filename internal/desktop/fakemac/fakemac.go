@@ -7,6 +7,7 @@
 package fakemac
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"tentacles/internal/remote"
 	"tentacles/internal/report"
 )
 
@@ -31,6 +33,7 @@ type Mac struct {
 
 	KeyOnly      bool `json:"key_only,omitempty"` // takes no password
 	Down         bool `json:"down,omitempty"`     // does not answer
+	Cable        bool `json:"cable,omitempty"`    // a cable goes there too
 	KeyChanged   bool `json:"key_changed,omitempty"`
 	TooOld       bool `json:"too_old,omitempty"` // no "report" command
 	NotInstalled bool `json:"not_installed,omitempty"`
@@ -86,6 +89,7 @@ var tools = []string{"ssh", "scp", "rsync", "ssh-copy-id", "ssh-keygen", "ssh-ke
 // New writes the fakes into dir. self is the program that calls Main.
 func New(dir, self string) (*World, error) {
 	w := &World{Dir: dir, self: self}
+	remote.Ways = w
 	for _, d := range []string{"bin", "macs", "busy"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
 			return nil, err
@@ -138,6 +142,23 @@ func (w *World) Set(addr string, change func(*Mac)) error {
 		return w.save(addr, m)
 	})
 }
+
+// The cables, as remote.Finder sees them: each Mac's own interface and address.
+const cableAddress = "fe80::1%cable-"
+
+func (w *World) Wired(_ context.Context, name string) []string {
+	if m, err := w.Get(name); err != nil || !m.Cable || m.Down {
+		return nil
+	}
+	return []string{cableAddress + name}
+}
+
+func (w *World) Up(iface string) bool {
+	m, err := w.Get(strings.TrimPrefix(iface, "cable-"))
+	return err == nil && m.Cable
+}
+
+func (w *World) WiFi(context.Context, string) bool { return true }
 
 func (w *World) save(addr string, m Mac) error {
 	b, err := json.MarshalIndent(m, "", " ")

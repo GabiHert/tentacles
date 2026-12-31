@@ -78,6 +78,19 @@ tentacles -m office jobs
 
 The copy leaves out `.git`, `.env*`, `node_modules` and whatever `.gitignore` lists. A job killed by the lid does not restart on its own yet.
 
+### With a cable
+
+Plug a cable between the two Macs and tentacles uses it by itself; take it out and it goes back to Wi-Fi. There is nothing to set up, and nothing else on either Mac changes its way. `tentacles status` and the app say which is in use.
+
+- **Between the two Macs:** a Thunderbolt 3, 4 or 5 cable, with the lightning bolt on its plugs. The USB-C cable that charges a MacBook has no Thunderbolt and makes no network.
+- **Ethernet:** an adapter on both Macs, joined by a cable or through the same router. If either is on Wi-Fi, that is no cable.
+- **What gets faster:** copying the project and bringing results back and, a little, every command. The job itself does not.
+- **The same Mac:** the cable is only another address. The SSH key saved for that Mac must match there too, or the cable is not used.
+- **Taken out halfway:** jobs go on, since they do not depend on the connection. A copy goes on over Wi-Fi: files that arrived stay, and the one on its way is sent again. A job being sent gets in line once. `tentacles claude`, `check` and `cancel` say that the connection dropped, and are not repeated.
+- **Power:** a Mac may give power to the other through the cable. The guard does not count that as a charger, so keep the borrowed Mac on its own.
+
+A cable is found by the Mac's `.local` name, with SSH on its usual port. Password steps, such as `setup`, `deploy` and `extend`, send the password the usual way.
+
 ### In a container
 
 `tentacles run --image node:22 -- npm test` runs the command in a container of that image. It needs an extension that runs containers, such as `orbstack`, and the image is pulled if the Mac does not have it.
@@ -177,7 +190,7 @@ A Mac that got `orbstack` from an older version needs `tentacles extend orbstack
 
 | Mode | When | What happens |
 | --- | --- | --- |
-| working | lid closed, on charger | jobs may run |
+| working | lid closed, on its own charger | jobs may run |
 | stopped | lid open or no charger | everything the job user runs is killed |
 | maintenance | `tentacles off`, for up to 1 hour | nothing is killed |
 
@@ -233,6 +246,7 @@ To publish a version, write its notes under `[Unreleased]` in `CHANGELOG.md`, co
 | `internal/ctl` | the socket between the command and the daemon |
 | `internal/macs` | the list of Macs and aliases |
 | `internal/remote` | everything done over SSH, from your Mac |
+| `internal/wired` | finding the other Mac at the end of a cable |
 | `internal/jobs` | running jobs and the queue, on the borrowed Mac |
 | `internal/stats`, `report` | how busy the borrowed Mac is, and what it tells yours |
 | `internal/extensions` | finding extensions, and the built-in ones |

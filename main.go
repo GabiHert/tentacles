@@ -36,6 +36,7 @@ import (
 	"tentacles/internal/report/gather"
 	"tentacles/internal/sensors"
 	"tentacles/internal/stats"
+	"tentacles/internal/wired"
 	"tentacles/skill"
 )
 
@@ -75,7 +76,7 @@ Claude:
 Watch:
   on                             resume the watch
   off                            maintenance for 1 hour: an open lid kills nothing
-  status                         show the mode, the lid and the charger
+  status                         show the mode, the lid, the charger and the connection
 
   version                        show the installed version
 
@@ -226,7 +227,26 @@ func control(alias, cmd string) error {
 	if err != nil {
 		return err
 	}
-	return r.Control(context.Background(), cmd)
+	var by remote.Connection
+	r.Connected = func(c remote.Connection) { by = c }
+	if err := r.Control(context.Background(), cmd); err != nil || cmd != "status" {
+		return err
+	}
+	fmt.Println("connection:", connectionText(by, wired.Useless()))
+	return nil
+}
+
+// connectionText says how this Mac reaches the other one. useless is a cable
+// between two Macs that makes no network.
+func connectionText(by remote.Connection, useless bool) string {
+	text := map[remote.Connection]string{remote.Cable: "cable", remote.WiFi: "Wi-Fi"}[by]
+	if text == "" {
+		text = "network"
+	}
+	if useless && by != remote.Cable {
+		text += " (the cable between the Macs makes no network: use a Thunderbolt one)"
+	}
+	return text
 }
 
 func findMac(alias string) (remote.Client, error) {
@@ -676,7 +696,7 @@ func newSampler(home string) *stats.Sampler {
 	s := stats.New(home)
 	s.OnBattery = func() bool {
 		r, err := sensors.Read()
-		return err == nil && !r.OnAC
+		return err == nil && (!r.OnAC || r.FromMac)
 	}
 	return s
 }

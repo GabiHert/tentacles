@@ -13,6 +13,7 @@ import (
 	"tentacles/internal/daemon"
 	"tentacles/internal/extensions"
 	"tentacles/internal/macs"
+	"tentacles/internal/remote"
 	"tentacles/internal/report"
 )
 
@@ -138,5 +139,24 @@ func TestEverythingIsKeptInTentaclesHome(t *testing.T) {
 func TestTheSamplerKnowsAboutTheBattery(t *testing.T) {
 	if newSampler(t.TempDir()).OnBattery == nil {
 		t.Fatal("the daemon would walk the disk on battery")
+	}
+}
+
+func TestTheConnectionInWords(t *testing.T) {
+	for _, c := range []struct {
+		by      remote.Connection
+		useless bool
+		want    string
+	}{
+		{remote.Cable, false, "cable"},
+		{remote.Cable, true, "cable"},
+		{remote.WiFi, false, "Wi-Fi"},
+		{remote.WiFi, true, "Wi-Fi (the cable between the Macs makes no network: use a Thunderbolt one)"},
+		{remote.Network, false, "network"},
+		{"", false, "network"},
+	} {
+		if got := connectionText(c.by, c.useless); got != c.want {
+			t.Errorf("%s: %q", c.by, got)
+		}
 	}
 }

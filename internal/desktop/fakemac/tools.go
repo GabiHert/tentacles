@@ -114,6 +114,9 @@ func (w *World) copy(addr, what string, code int) int {
 }
 
 func (w *World) rsync(args []string) int {
+	if to := cableOf(args); to != "" && !w.Up(to) {
+		return say(255, "ssh: connect to host fe80::1%%%s port 22: No route to host", to)
+	}
 	from, to := args[len(args)-2], args[len(args)-1]
 	if addr := addrOf(from); addr != "" {
 		if code := w.copy(addr, "rsync", 23); code != 0 {
@@ -204,7 +207,21 @@ func words(s string) (out []string) {
 	return out
 }
 
+// cableOf is the interface that ssh was told to use, if any.
+func cableOf(args []string) string {
+	for _, a := range args {
+		if _, iface, ok := strings.Cut(a, "HostName=fe80::1%%"); ok {
+			iface, _, _ = strings.Cut(iface, " ") // rsync gives its ssh as one argument
+			return iface
+		}
+	}
+	return ""
+}
+
 func (w *World) ssh(args []string) int {
+	if to := cableOf(args); to != "" && !w.Up(to) {
+		return say(255, "ssh: connect to host fe80::1%%%s port 22: No route to host", to)
+	}
 	tty := false
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		switch args[0] {
@@ -239,6 +256,9 @@ func (w *World) ssh(args []string) int {
 		return say(1, "%s", msg)
 	}
 	switch {
+	case strings.Contains(script, "SSH_CONNECTION"): // where the cable ends there
+		fmt.Println("interface: bridge0")
+		return 0
 	case script == "true" || strings.HasPrefix(script, "mkdir -p .cache"):
 		return 0
 	case strings.HasPrefix(script, "export LC_ALL=C; sudo"):

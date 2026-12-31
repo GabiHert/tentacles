@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"tentacles/internal/extensions"
+	"tentacles/internal/remote"
 )
 
 // Service is the app without its windows.
@@ -37,6 +38,7 @@ type Service struct {
 	catalog []extensions.Extension
 
 	offline       bool
+	uselessCable  bool
 	notifyBlocked bool
 	loginItem     bool
 	claude        Claude
@@ -209,7 +211,7 @@ func (s *Service) perform() {
 // build copies what is known into a State that nothing changes afterwards.
 func (s *Service) build() State {
 	st := State{
-		Offline: s.offline,
+		Offline: s.offline, UselessCable: s.uselessCable,
 		App: App{Version: s.d.Version, Update: s.update.view(), Settings: Settings{
 			AutoUpdate: s.cfg.AutoUpdate, OpenAtLogin: s.cfg.OpenAtLogin, Notify: s.cfg.Notify, NotifyBlocked: s.notifyBlocked,
 		}},
@@ -224,7 +226,11 @@ func (s *Service) build() State {
 		st.Claude.Desktop = "testing"
 	}
 	for _, m := range s.macs {
-		st.Macs = append(st.Macs, s.view(m))
+		v := s.view(m)
+		if v.Connection == string(remote.Cable) { // it needs no other network, and works
+			st.Offline, st.UselessCable = false, false
+		}
+		st.Macs = append(st.Macs, v)
 	}
 	slices.SortFunc(st.Macs, func(a, b Mac) int { return strings.Compare(a.Alias, b.Alias) })
 	if s.setup != nil && s.setup.view != nil {

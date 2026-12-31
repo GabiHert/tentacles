@@ -6,6 +6,7 @@ function facts(mac: Mac, s: Stats): [string, string][] {
   return [
     ['Lid', mac.lidClosed ? 'Closed' : 'Open'],
     ['Power', mac.onCharger ? 'Charger' : 'Battery'],
+    ...(mac.connection ? [['Connection', { cable: 'Cable', wifi: 'Wi-Fi', network: 'Network' }[mac.connection]] as [string, string]] : []),
     ['Job disk', s.diskLimit ? `${gb(s.diskUsed)} of ${size(s.diskLimit)}` : `${size(s.diskUsed)}, no limit`],
     ['Up for', duration(s.uptimeSeconds)],
   ];

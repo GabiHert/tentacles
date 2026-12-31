@@ -340,3 +340,24 @@ describe('an arm that reaches out', () => {
     expect(all('li.row.new')).toHaveLength(0);
   });
 });
+
+describe('the connection', () => {
+  it.each([['cable', 'Cable'], ['wifi', 'Wi-Fi'], ['network', 'Network']] as const)('is in the numbers: %s', async (connection, words) => {
+    win(one([], { connection }));
+    lacks('Connection');
+    await click(/More$/);
+    has('Connection');
+    has(words);
+  });
+
+  it('is said in the popover when it is a cable', () => {
+    popover(one([], { connection: 'cable' }));
+    has('Lid closed, on charger, by cable. Ready for a job.');
+  });
+
+  it('says that a cable makes no network', () => {
+    popover({ ...one([], { connection: 'wifi' }), uselessCable: true });
+    has('The cable between the Macs makes no network. Use a Thunderbolt cable.');
+    has('Lid closed, on charger. Ready for a job.');
+  });
+});

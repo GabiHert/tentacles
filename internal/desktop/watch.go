@@ -150,7 +150,7 @@ func (s *Service) apply(l *macs.List) {
 
 // look asks this Mac what only it knows.
 func (s *Service) look() {
-	offline, blocked := s.d.Offline(), s.d.NotificationsBlocked()
+	offline, blocked, useless := s.d.Offline(), s.d.NotificationsBlocked(), s.d.UselessCable()
 	login := s.loginAllowed() && s.d.LoginItem()
 	claude := s.claudeState()
 	var catalog []extensions.Extension
@@ -159,7 +159,7 @@ func (s *Service) look() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.offline, s.notifyBlocked, s.loginItem, s.claude = offline, blocked, login, claude
+	s.offline, s.notifyBlocked, s.loginItem, s.claude, s.uselessCable = offline, blocked, login, claude, useless
 	if catalog != nil {
 		s.catalog = catalog
 	}
@@ -238,7 +238,9 @@ func (s *Service) poll(m *machine) {
 		s.mu.Unlock()
 
 		ctx, cancel := context.WithTimeout(m.ctx, reportLimit)
-		r, err := s.client(m).Report(ctx)
+		c, by := s.client(m), remote.Connection("")
+		c.Connected = func(way remote.Connection) { by = way }
+		r, err := c.Report(ctx)
 		cancel()
 		release()
 		projects, _ := remote.Projects()
@@ -256,6 +258,9 @@ func (s *Service) poll(m *machine) {
 			continue
 		}
 		s.heard(m, r, projects, err)
+		if !errors.Is(err, context.Canceled) {
+			m.last.Connection = string(by)
+		}
 		s.publish()
 		closeAll(waiters)
 		again := m.again
