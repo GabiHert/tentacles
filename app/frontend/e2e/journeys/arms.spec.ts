@@ -66,44 +66,133 @@ test.describe('J27 keyboard only', () => {
   });
 });
 
-test.describe('J28 reduced motion', () => {
-  /** A job arrives on a screen that is open; what moved then. */
-  async function arrives(screen: Rows, stack: Stack) {
-    await expect(screen.arm('npm run build')).toBeVisible();
-    await screen.watchMotion();
-    await send(stack, 'npm run lint');
-    await expect(screen.arm('npm run lint')).toBeVisible();
-    await screen.page.waitForTimeout(600);
-    return screen.moved();
-  }
-
-  for (const reducedMotion of ['reduce', 'no-preference'] as const) {
-    test(`a job arrives, motion ${reducedMotion}`, async ({ win, page, popover: p, stack, shot }) => {
-      await page.emulateMedia({ reducedMotion });
-      await p.page.emulateMedia({ reducedMotion });
-      await send(stack, 'npm run build');
-      await win.open();
-      await p.open();
-      const inWindow = await arrives(win, stack);
-      await shot(`${reducedMotion}-window`);
-      const inPopover = await p.moved().catch(() => []);
-      // The popover was open too, but not watched: watch it for the next one.
-      await p.watchMotion();
-      await send(stack, 'npm run types');
-      await expect(p.arm('npm run types')).toBeVisible();
-      await p.page.waitForTimeout(600);
-      const popoverMoved = await p.moved();
-      console.log(`motion ${reducedMotion}: window ${inWindow.length} ${[...new Set(inWindow)]}, popover ${popoverMoved.length} ${[...new Set(popoverMoved)]}, before ${inPopover}`);
-      if (reducedMotion === 'reduce') {
-        expect(inWindow).toEqual([]);
-        expect(popoverMoved).toEqual([]);
-      } else {
-        // The same arrival does move without the preference, so the check sees motion.
-        expect(inWindow).toContain('animation reach');
-        expect(popoverMoved).toContain('animation reach');
-      }
+test.describe('J28 motion', () => {
+  const reaches = async (screen: Rows) => (await screen.moved()).filter((m) => m === 'animation reach').length;
+  const setState = (stack: Stack, command: string, state: string, why = '') =>
+    stack.changeMac(office, (m) => {
+      const job = m.report.jobs.find((j: { command: string[] }) => j.command.join(' ').includes(command));
+      Object.assign(job, { state, why, ...(state === 'succeeded' ? { ended: new Date().toISOString() } : {}) });
+      delete m.live;
     });
-  }
+
+  test('a job reaches out once, pulses while it runs, and all is still when the last ends', async ({ win, popover: p, stack, shot }) => {
+    await send(stack, 'npm run build');
+    await win.open();
+    await p.open();
+    for (const screen of [win, p]) {
+      await expect.poll(screen.pulses).toBe(1);
+      await screen.watchMotion();
+    }
+
+    await send(stack, 'npm run lint');
+    for (const screen of [win, p]) {
+      await expect(screen.arm('npm run lint')).toBeVisible();
+      await expect.poll(screen.pulses, 'a pulse for each running job').toBe(2);
+    }
+    await win.page.waitForTimeout(1500);
+    for (const screen of [win, p]) expect(await reaches(screen), 'reaches out once').toBe(1);
+    await shot('1-window');
+    await shot('2-popover', p.page);
+
+    // A paused job does not pulse, and neither does a waiting one.
+    await send(stack, 'npm run types');
+    setState(stack, 'npm run types', 'waiting', 'needs 2.0 GB of memory');
+    setState(stack, 'npm run lint', 'paused', 'memory is short');
+    await stack.call('refresh', { mac: 'office' });
+    for (const screen of [win, p]) {
+      await expect(screen.arm('npm run lint')).toContainText('Paused');
+      await expect(screen.arm('npm run types')).toContainText('Waiting');
+      await expect.poll(screen.pulses, 'only the running one').toBe(1);
+      await expect.poll(screen.offArms).toEqual([]);
+    }
+
+    // The last running job ends: nothing is left moving, head and eyes too.
+    setState(stack, 'npm run build', 'succeeded');
+    await stack.call('refresh', { mac: 'office' });
+    for (const screen of [win, p]) {
+      await expect.poll(screen.pulses).toBe(0);
+      await expect.poll(screen.animations, 'nothing moves').toBe(0);
+    }
+    await shot('3-still');
+  });
+
+  test('pulses stay on their arms as rows move', async ({ win, page, popover: p, stack, shot }) => {
+    p.followHeight();
+    for (const command of ['npm run build', 'npm run lint', 'npm run types']) await send(stack, command);
+    await win.open();
+    await p.open();
+    for (const screen of [win, p]) {
+      await expect.poll(screen.pulses).toBe(3);
+      await expect.poll(screen.offArms).toEqual([]);
+    }
+
+    // The question opens under the first row and pushes the others down.
+    const before = (await p.arm('npm run build').boundingBox())!.y;
+    await p.act('npm run types', 'Cancel');
+    await expect(p.button('Keep running')).toBeVisible();
+    expect((await p.arm('npm run build').boundingBox())!.y, 'the rows below moved').toBeGreaterThan(before + 20);
+    await expect.poll(p.offArms).toEqual([]);
+    expect(await p.pulses()).toBe(3);
+    await shot('4-question', p.page);
+    await p.press('Keep running');
+    await expect.poll(p.offArms).toEqual([]);
+
+    // A job arrives above, then the window gets narrower.
+    await send(stack, 'npm run docs');
+    for (const screen of [win, p]) {
+      await expect.poll(screen.pulses).toBe(4);
+      await expect.poll(screen.offArms).toEqual([]);
+    }
+    await page.setViewportSize({ width: 820, height: 560 });
+    await expect.poll(win.offArms).toEqual([]);
+    expect(await win.pulses()).toBe(4);
+    await shot('5-narrow');
+  });
+
+  test('with reduced motion nothing moves', async ({ win, page, popover: p, stack, shot }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await p.page.emulateMedia({ reducedMotion: 'reduce' });
+    await send(stack, 'npm run build');
+    await win.open();
+    await p.open();
+    for (const screen of [win, p]) {
+      await expect(screen.arm('npm run build')).toBeVisible();
+      await screen.watchMotion();
+    }
+    await send(stack, 'npm run lint');
+    for (const screen of [win, p]) await expect(screen.arm('npm run lint')).toBeVisible();
+    await win.page.waitForTimeout(1500);
+    for (const screen of [win, p]) {
+      expect(await screen.animations()).toBe(0);
+      expect(await screen.moved()).toEqual([]);
+    }
+    await shot('6-calm');
+  });
+
+  test('reduced motion switched on while the page is open stops it all', async ({ win, page, popover: p, stack }) => {
+    await send(stack, 'npm run build');
+    await send(stack, 'npm run lint');
+    await win.open();
+    await p.open();
+    for (const screen of [win, p]) await expect.poll(screen.pulses).toBe(2);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await p.page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const screen of [win, p]) await expect.poll(screen.animations, 'stopped by the preference').toBe(0);
+    await send(stack, 'npm run types');
+    for (const screen of [win, p]) {
+      await expect(screen.arm('npm run types')).toBeVisible();
+      await win.page.waitForTimeout(600);
+      expect(await screen.animations()).toBe(0);
+    }
+
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await p.page.emulateMedia({ reducedMotion: 'no-preference' });
+    for (const screen of [win, p]) {
+      await expect.poll(screen.pulses, 'and back when it is off').toBe(3);
+      await expect.poll(screen.offArms).toEqual([]);
+    }
+  });
 });
 
 test.describe('J29 more jobs than arms', () => {

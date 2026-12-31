@@ -35,6 +35,52 @@ export class Rows {
   /** The title of the page: the Mac on it. */
   title = (name: string) => this.page.getByRole('heading', { name, exact: true, level: 1 });
 
+  /** Every animation the page has, of any kind. */
+  animations = () => this.page.evaluate(() => document.getAnimations().length);
+
+  /**
+   * The pulses that move now: a running arm has one, a light that goes down its
+   * lane and then across. Both halves must be running to count.
+   */
+  pulses = () => this.page.evaluate(() => {
+    const halves = new Map<Element, number>();
+    for (const a of document.getAnimations()) {
+      const light = (a.effect as KeyframeEffect | null)?.target;
+      const pulse = light?.matches('.lane > b') && a.playState === 'running' ? light.closest('.pulse') : null;
+      if (pulse) halves.set(pulse, (halves.get(pulse) ?? 0) + 1);
+    }
+    return [...halves.values()].filter((n) => n === 2).length;
+  });
+
+  /**
+   * The pulses whose lanes are not on the arm drawn for their row, and by how
+   * much. A lane hides what leaves it, so a light inside it stays on the arm.
+   */
+  offArms = () => this.page.evaluate(() => {
+    const out: string[] = [];
+    for (const pulse of document.querySelectorAll<HTMLElement>('.pulse')) {
+      const [down, across] = [...pulse.querySelectorAll<HTMLElement>('.lane')];
+      if (!down!.style.height) continue; // never laid
+      const row = pulse.parentElement!.querySelectorAll('li.row')[Number(pulse.dataset.row)];
+      const arm = row?.querySelector('.rail path')?.getBoundingClientRect();
+      if (!arm) {
+        out.push(`pulse ${pulse.dataset.row}: no arm`);
+        continue;
+      }
+      const d = down!.getBoundingClientRect();
+      const a = across!.getBoundingClientRect();
+      const off = {
+        'down, sideways': (d.left + d.right) / 2 - arm.left,
+        'across, up or down': (a.top + a.bottom) / 2 - arm.bottom,
+        'across, its end': a.right - arm.right,
+        'the elbow': d.bottom + 7 - (a.top + a.bottom) / 2,
+      };
+      for (const [what, by] of Object.entries(off)) if (Math.abs(by) > 2) out.push(`pulse ${pulse.dataset.row}: ${what} by ${Math.round(by)}px`);
+      for (const lane of [down!, across!]) if (getComputedStyle(lane).overflow !== 'hidden') out.push(`pulse ${pulse.dataset.row}: a lane lets its light out`);
+    }
+    return out;
+  });
+
   /**
    * From now on, what starts to animate or to move. Read with moved(); it stays
    * empty when nothing does.

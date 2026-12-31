@@ -67,6 +67,14 @@ export class WindowScreen extends Rows {
   steps = () => this.page.getByRole('listitem');
   checkbox = (name: string | RegExp) => this.page.getByRole('checkbox', { name });
 
+  /** The words of a control that something else lies over. */
+  covered = (of: Locator) => of.evaluate((el) => [...el.querySelectorAll('span')].filter((s) => {
+    const r = s.getBoundingClientRect();
+    return !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }).map((s) => s.textContent));
+  /** Whether a cell's text is cut short. */
+  cut = (cell: Locator) => cell.evaluate((el) => el.scrollWidth > el.clientWidth);
+
   /** The line of numbers at the foot of the Overview, which opens the charts. */
   numbers = () => this.main().getByRole('button', { name: /^CPU / });
   chart = (of: 'CPU' | 'Memory') => this.page.getByRole('img', { name: `${of}, last 10 minutes` });
