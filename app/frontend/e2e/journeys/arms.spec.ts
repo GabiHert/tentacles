@@ -116,7 +116,40 @@ test.describe('J28 motion', () => {
     await shot('3-still');
   });
 
-  test('pulses stay on their arms as rows move', async ({ win, page, popover: p, stack, shot }) => {
+  test('never a second time: not when a job moves in the list, nor when motion comes back', async ({ win, page, popover: p, stack }) => {
+    stack.changeMac(office, (m) => { m.slots = 6; });
+    await send(stack, 'npm run build');
+    await win.open();
+    await p.open();
+    for (const screen of [win, p]) {
+      await expect(screen.arm('npm run build')).toBeVisible();
+      await screen.watchMotion();
+    }
+    const still = async (when: string) => {
+      await win.page.waitForTimeout(1200);
+      for (const screen of [win, p]) expect(await reaches(screen), `one reach for each job that arrived, ${when}`).toBe(2);
+    };
+    await send(stack, 'npm run lint');
+    await send(stack, 'npm run types');
+    for (const screen of [win, p]) await expect(screen.arms().first()).toContainText('npm run types');
+    await still('at first');
+
+    // The newest one pauses, so its row moves below the running ones.
+    setState(stack, 'npm run types', 'paused', 'memory is short');
+    await stack.call('refresh', { mac: 'office' });
+    for (const screen of [win, p]) await expect(screen.arms().last()).toContainText('npm run types');
+    await still('after it moved in the list');
+
+    for (const reducedMotion of ['reduce', 'no-preference'] as const) {
+      await page.emulateMedia({ reducedMotion });
+      await p.page.emulateMedia({ reducedMotion });
+      await win.page.waitForTimeout(500);
+    }
+    for (const screen of [win, p]) await expect.poll(screen.pulses, 'motion is back').toBe(2);
+    await still('after reduced motion went on and off');
+  });
+
+  test('pulses stay on their arms as rows move',async ({ win, page, popover: p, stack, shot }) => {
     stack.changeMac(office, (m) => { m.slots = 6; });
     p.followHeight();
     for (const command of ['npm run build', 'npm run lint', 'npm run types']) await send(stack, command);
