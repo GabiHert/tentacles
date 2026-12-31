@@ -30,6 +30,12 @@ export function words(job: Job, now: string): { fact: string; said?: string; col
   }
 }
 
+/** An arm on its way to a row further down. Drawn as its last stretch is, so both look equally thick on any screen. */
+function Line({ className, at, from = 0 }: { className: string; at: number; from?: number }) {
+  const left = Math.floor(at) - 1;
+  return <svg className={`arm ${className}`} aria-hidden="true" style={{ left, top: from, height: `calc(100% - ${from}px)` }}><line x1={at - left} x2={at - left} y1="0" y2="100%" /></svg>;
+}
+
 interface Props {
   name: string;
   /** Beside or under the name. */
@@ -94,7 +100,7 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
   return (
     <div ref={box} className={`arms${large ? ' large' : ''}${runs.length ? ' working' : ''}`} style={{ '--x': `${x}px` } as CSSProperties}>
       <div className="arms-head">
-        {armed.map((job, i) => holds(job) && <i key={job.name} className={`arm ${tint(job)}`} style={{ left: at(i), top: size * 0.8, bottom: 0 }} />)}
+        {armed.map((job, i) => holds(job) && <Line key={job.name} className={tint(job)} at={at(i)} from={Math.round(size * 0.8)} />)}
         {armed.length ? <Head size={size} /> : <Octo size={large ? 56 : 36} off={!on} />}
         <div>{children}</div>
       </div>
@@ -106,8 +112,8 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
             const from = i === held && held > 0 ? -pad - 6 : 0;
             return (
               <li key={job.name} onAnimationEnd={(e) => settle(job, e.currentTarget)} style={{ paddingBlock: pad }} className={`row${chosen === job.name ? ' chosen' : ''}${fresh(job) ? ' new' : ''}`}>
-                {armed.slice(i + 1).map((later, k) => holds(later) && <i key={later.name} className={`arm ${tint(later)}`} style={{ left: at(i + 1 + k) }} />)}
-                {mine && !holds(job) && i < armed.length - 1 && <i className={`arm wait ${tint(job)}`} style={{ left: at(i), top: y - 7 }} />}
+                {armed.slice(i + 1).map((later, k) => holds(later) && <Line key={later.name} className={tint(later)} at={at(i + 1 + k)} />)}
+                {mine && !holds(job) && i < armed.length - 1 && <Line className={`wait ${tint(job)}`} at={at(i)} from={y - 7} />}
                 {mine && (
                   <svg className={`rail ${tint(job)}`} aria-hidden="true" width={x} height={y + 6}>
                     <path className={holds(job) ? undefined : 'wait'} d={`M${at(i)} ${from}V${y - 7}L${at(i) + 7} ${y}H${x - 20}`} />
