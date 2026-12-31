@@ -127,7 +127,7 @@ test.describe('J28 motion', () => {
     }
     const still = async (when: string) => {
       await win.page.waitForTimeout(1200);
-      for (const screen of [win, p]) expect(await reaches(screen), `one reach for each job that arrived, ${when}`).toBe(2);
+      for (const screen of [win, p]) expect.soft(await reaches(screen), `one reach for each job that arrived, ${when}`).toBe(2);
     };
     await send(stack, 'npm run lint');
     await send(stack, 'npm run types');
