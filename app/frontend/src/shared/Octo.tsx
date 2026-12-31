@@ -13,12 +13,13 @@ export function Octo({ size, off }: { size: number; off?: boolean }) {
   );
 }
 
-/** The head alone, `size` wide: its arms are the jobs. It blinks while one runs. */
-export function Head({ size, working }: { size: number; working?: boolean }) {
+/** The head alone, `size` wide: its arms are the jobs. The eyes are pieces of
+ *  their own, so that a blink moves them and draws nothing again. */
+export function Head({ size }: { size: number }) {
   return (
-    <svg className="head" aria-hidden="true" width={size} height={size} viewBox="0 0 9 9">
-      <path fill="currentColor" d="M2.6 0H6.4L9 2.6V6.4L6.4 9H2.6L0 6.4V2.6Z" />
-      <path className={working ? 'eyes blink' : 'eyes'} d="M1.4 4.9H3.2V5.9H1.4ZM5.8 4.9H7.6V5.9H5.8Z" />
-    </svg>
+    <span className="head" aria-hidden="true" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox="0 0 9 9"><path fill="currentColor" d="M2.6 0H6.4L9 2.6V6.4L6.4 9H2.6L0 6.4V2.6Z" /></svg>
+      <i /><i />
+    </span>
   );
 }

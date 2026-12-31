@@ -91,7 +91,7 @@ input[type='checkbox'] { width: 16px; height: 16px; margin: 0; flex-shrink: 0; a
 .mid { display: block; min-width: 0; overflow: hidden; white-space: pre; }
 
 /* A Mac and its jobs: the head, and an arm for each job. */
-.arms { list-style: none; padding: 0; --x: 54px; }
+.arms { position: relative; list-style: none; padding: 0; --x: 54px; }
 .arms-head { position: relative; display: flex; align-items: center; min-height: 28px; padding: 0 0 10px var(--x); }
 .arms-head > .octo, .arms-head > .head { position: absolute; left: 0; top: 0; }
 .arms-head h1 { overflow-wrap: anywhere; font-size: 15px; }
@@ -119,22 +119,26 @@ input[type='checkbox'] { width: 16px; height: 16px; margin: 0; flex-shrink: 0; a
 .row-top > .row-cmd { grid-column: 1; grid-row: 1; }
 .row-top > .row-fact { grid-column: 2; grid-row: 1; }
 .arms-more { margin-left: var(--x); }
-.eyes { fill: var(--bg); }
-.rail .pulse { visibility: hidden; }
+.head > i { position: absolute; top: 54.5%; width: 20%; height: 11%; background: var(--bg); }
+.head > i:first-of-type { left: 15.5%; }
+.head > i:last-of-type { right: 15.5%; }
+.head { flex-shrink: 0; }
+.head svg { display: block; }
+/* A pulse is a light that moves in a lane laid over its arm: down, then across. */
+.lane { position: absolute; overflow: hidden; pointer-events: none; }
+.lane > b { position: absolute; left: 0; top: 0; background: var(--ink); will-change: transform; }
+.lane.down { width: 1.5px; margin-left: -0.75px; }
+.lane.down > b { width: 1.5px; height: 14px; transform: translateY(-14px); }
+.lane.across { height: 1.5px; margin-top: -0.75px; }
+.lane.across > b { width: 14px; height: 1.5px; transform: translateX(-14px); }
 @media (prefers-reduced-motion: no-preference) {
   .row-acts { transition: opacity 0.12s; }
-  /* One clock for all the pieces, a pulse every 140 px. In steps, which is enough for the eye and spares the battery. */
-  .arms.working { animation: flow 2.8s steps(70) infinite; }
-  .arm.flow { --y: calc(var(--flow) + var(--beat) - var(--at, 0px)); background: linear-gradient(var(--ink) 0 0) 0 var(--y) / 100% 14px no-repeat, linear-gradient(var(--ink) 0 0) 0 calc(var(--y) - 140px) / 100% 14px no-repeat, linear-gradient(var(--ink) 0 0) 0 calc(var(--y) + 140px) / 100% 14px no-repeat, currentColor; }
-  .rail .pulse { visibility: visible; stroke: var(--ink); stroke-dasharray: 14px 126px; stroke-dashoffset: calc(var(--at, 0px) - var(--flow) - var(--beat)); }
   .working > .arms-head > .head { animation: sway 2.8s ease-in-out infinite; }
-  .eyes.blink { transform-origin: 0 5.4px; animation: blink 5s infinite; }
+  .working .head > i { animation: blink 5s infinite; }
   .row.new .rail path { animation: reach 0.28s ease-out; }
   .row.new .row-top, .row.new .row-sub, .row.new > .sign { animation: appear 0.28s ease-out; }
 }
 @keyframes reach { from { clip-path: inset(0 100% 100% 0); } to { clip-path: inset(-20px -4px -4px -4px); } }
-@property --flow { syntax: '<length>'; inherits: true; initial-value: 0px; }
-@keyframes flow { from { --flow: 0px; } to { --flow: 140px; } }
 @keyframes sway { 50% { transform: translateY(1.5px); } }
 @keyframes blink { 0%, 96%, 100% { transform: none; } 98% { transform: scaleY(0.15); } }
 @keyframes appear { from { opacity: 0; } }

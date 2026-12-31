@@ -252,7 +252,7 @@ void mbStart(const char *popoverURL, int width, int height) {
 static struct { BOOL dot, working; int pose; } icon;
 static NSTimer *sway;
 
-static NSImage *iconImage(BOOL dot, int pose) {
+static NSImage *drawIcon(BOOL dot, int pose) {
 	NSImage *octopus = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect r) { drawOctopus(r, pose); return YES; }];
 	if (!dot) {
 		octopus.template = YES;
@@ -260,7 +260,7 @@ static NSImage *iconImage(BOOL dot, int pose) {
 	}
 	// A template image has one color, so the red dot needs a drawn icon.
 	NSStatusBarButton *b = bar.item.button;
-	return [NSImage imageWithSize:NSMakeSize(25, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
+	NSImage *drawn = [NSImage imageWithSize:NSMakeSize(25, 18) flipped:NO drawingHandler:^BOOL(NSRect r) {
 		[NSGraphicsContext saveGraphicsState];
 		CGContextRef c = NSGraphicsContext.currentContext.CGContext;
 		CGContextBeginTransparencyLayer(c, NULL);
@@ -274,6 +274,15 @@ static NSImage *iconImage(BOOL dot, int pose) {
 		[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(19, 6, 6, 6)] fill];
 		return YES;
 	}];
+	drawn.cacheMode = NSImageCacheNever; // its color follows the menu bar
+	return drawn;
+}
+
+// Each is drawn once: the arms may move for hours.
+static NSImage *iconImage(BOOL dot, int pose) {
+	static NSImage *drawn[2][Poses];
+	if (!drawn[dot][pose]) drawn[dot][pose] = drawIcon(dot, pose);
+	return drawn[dot][pose];
 }
 
 // moveIcon takes the next pose, or goes back to rest. It keeps still when the
@@ -296,7 +305,7 @@ void mbSetIcon(int dimmed, int dot, int count, const char *label) {
 			sway = nil;
 			icon.pose = 0;
 		} else if (!sway) {
-			sway = [NSTimer timerWithTimeInterval:0.4 repeats:YES block:^(NSTimer *t) { moveIcon(); }];
+			sway = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { moveIcon(); }];
 			sway.tolerance = 0.1;
 			[NSRunLoop.mainRunLoop addTimer:sway forMode:NSRunLoopCommonModes];
 		}

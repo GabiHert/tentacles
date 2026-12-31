@@ -305,17 +305,16 @@ describe('nothing is lost', () => {
 });
 
 describe('at work', () => {
-  const pulses = () => all('.rail .pulse').length;
+  const pulses = () => all('.pulse').length;
 
   it('pulses along the arms of running jobs only, and rests when none runs', async () => {
     const p = popover(one([run('a'), run('b'), queued('p', 'paused', 'memory is short'), queued('w', 'waiting', 'x')]));
     expect(all('.arms.working')).toHaveLength(1);
-    expect(all('.eyes.blink')).toHaveLength(1);
     expect(pulses()).toBe(2);
-    expect(all('.s-warn.flow, .s-off.flow')).toHaveLength(0);
+    expect(all('.pulse').map((e) => (e as HTMLElement).dataset.row)).toEqual(['0', '1']);
     await p.update(one([queued('p', 'paused', 'memory is short')]));
-    expect(all('.arms.working, .eyes.blink, .flow')).toHaveLength(0);
+    expect(all('.arms.working, .pulse')).toHaveLength(0);
     await p.update(one([]));
-    expect(all('.arms.working, .eyes.blink, .flow')).toHaveLength(0);
+    expect(all('.arms.working, .pulse')).toHaveLength(0);
   });
 });
