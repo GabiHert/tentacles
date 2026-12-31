@@ -202,11 +202,10 @@ func (d *Daemon) act(r sensors.Reading, err error) {
 		log.Print("maintenance time is over")
 		d.setMaintenance(time.Time{})
 	}
-	dec := policy.Decide(policy.Input{
-		LidClosed: r.LidClosed, OnAC: r.OnAC, Now: now, MaintenanceUntil: d.until,
-	})
+	in := policy.Input{LidClosed: r.LidClosed, OnAC: r.OnAC, FromMac: r.FromMac, Now: now, MaintenanceUntil: d.until}
+	dec := policy.Decide(in)
 	if dec.Mode != d.status.Mode {
-		log.Printf("mode: %s (lid closed=%t, on charger=%t)", dec.Mode, r.LidClosed, r.OnAC)
+		log.Printf("mode: %s (lid closed=%t, on charger=%t)", dec.Mode, r.LidClosed, in.OnCharger())
 	}
 	// Only a stop that ends jobs counts: not starting up already stopped.
 	stopped := dec.Mode == policy.Stopped && (d.status.Mode == policy.Working || d.status.Mode == policy.Maintenance)
@@ -218,7 +217,7 @@ func (d *Daemon) act(r sensors.Reading, err error) {
 		d.stops = append(d.stops[max(0, len(d.stops)+1-maxStops):], report.Stop{At: now, Cause: cause})
 		d.unsaved = true
 	}
-	d.status.Mode, d.status.LidClosed, d.status.OnAC = dec.Mode, r.LidClosed, r.OnAC
+	d.status.Mode, d.status.LidClosed, d.status.OnAC = dec.Mode, r.LidClosed, in.OnCharger()
 	d.status.MaintenanceUntil = d.until
 
 	// Turning sleep off cannot wait: the lid may close in seconds.

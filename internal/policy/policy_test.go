@@ -23,11 +23,32 @@ func TestDecide(t *testing.T) {
 		{"expired maintenance kills", false, true, expired, Decision{Stopped, true, true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := Decide(Input{c.closed, c.ac, now, c.maintenance})
+			got := Decide(Input{LidClosed: c.closed, OnAC: c.ac, Now: now, MaintenanceUntil: c.maintenance})
 			if got != c.want {
 				t.Fatalf("got %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// Another Mac at the end of a cable gives a little power from its own battery.
+// It is no charger: the jobs would drain both, after the owner took the
+// charger away.
+func TestPowerFromAnotherMacIsNoCharger(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for _, c := range []struct {
+		name string
+		in   Input
+		want Decision
+	}{
+		{"closed", Input{LidClosed: true, OnAC: true, FromMac: true, Now: now}, Decision{Mode: Stopped, Kill: true}},
+		{"open", Input{OnAC: true, FromMac: true, Now: now}, Decision{Mode: Stopped, Kill: true}},
+		{"maintenance", Input{LidClosed: true, OnAC: true, FromMac: true, Now: now, MaintenanceUntil: now.Add(time.Minute)}, Decision{Mode: Maintenance}},
+		{"on battery", Input{LidClosed: true, FromMac: true, Now: now}, Decision{Mode: Stopped, Kill: true}},
+	} {
+		if got := Decide(c.in); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }
 

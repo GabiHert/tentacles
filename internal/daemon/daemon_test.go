@@ -45,6 +45,21 @@ func setup(t *testing.T) (*Daemon, *fake, *time.Time) {
 	return d, f, &now
 }
 
+// The owner takes the charger, and the cable to the other Mac stays.
+func TestTheOtherMacIsNoCharger(t *testing.T) {
+	d, f, _ := setup(t)
+	f.r = sensors.Reading{LidClosed: true, OnAC: true, SleepDisabled: true}
+	d.Tick()
+	f.expect(t)
+	f.r.FromMac = true
+	d.Tick()
+	f.expect(t, "kill", "sleep on", "sleep now")
+	s, _ := d.Status()
+	if s.Mode != policy.Stopped || s.OnAC || len(s.Stops) != 1 || s.Stops[0].Cause != "charger" {
+		t.Fatalf("%+v", s)
+	}
+}
+
 func TestDailyRoutine(t *testing.T) {
 	d, f, _ := setup(t)
 	f.r = sensors.Reading{LidClosed: true}

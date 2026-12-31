@@ -15,11 +15,19 @@ const (
 )
 
 type Input struct {
-	LidClosed        bool
-	OnAC             bool
+	LidClosed bool
+	OnAC      bool
+	// FromMac is true when that power comes from another Mac, through the
+	// cable between the two.
+	FromMac          bool
 	Now              time.Time
 	MaintenanceUntil time.Time
 }
+
+// OnCharger says whether a real charger is connected. Another Mac gives less
+// power than jobs take, and from its own battery: counting it would let the
+// jobs go on after the owner took the charger away.
+func (in Input) OnCharger() bool { return in.OnAC && !in.FromMac }
 
 type Decision struct {
 	Mode Mode
@@ -31,11 +39,11 @@ type Decision struct {
 }
 
 func Decide(in Input) Decision {
-	d := Decision{KeepAwake: in.OnAC}
+	d := Decision{KeepAwake: in.OnCharger()}
 	switch {
 	case in.Now.Before(in.MaintenanceUntil):
 		d.Mode = Maintenance
-	case in.LidClosed && in.OnAC:
+	case in.LidClosed && in.OnCharger():
 		d.Mode = Working
 	default:
 		d.Mode = Stopped
