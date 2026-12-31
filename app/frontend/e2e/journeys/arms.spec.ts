@@ -90,7 +90,7 @@ test.describe('J28 motion', () => {
       await expect.poll(screen.pulses, 'a pulse for each running job').toBe(2);
     }
     await win.page.waitForTimeout(1500);
-    for (const screen of [win, p]) expect(await reaches(screen), 'reaches out once').toBe(1);
+    for (const screen of [win, p]) expect.soft(await reaches(screen), 'reaches out once').toBe(1);
     await shot('1-window');
     await shot('2-popover', p.page);
 
@@ -117,6 +117,7 @@ test.describe('J28 motion', () => {
   });
 
   test('pulses stay on their arms as rows move', async ({ win, page, popover: p, stack, shot }) => {
+    stack.changeMac(office, (m) => { m.slots = 6; });
     p.followHeight();
     for (const command of ['npm run build', 'npm run lint', 'npm run types']) await send(stack, command);
     await win.open();
@@ -170,6 +171,7 @@ test.describe('J28 motion', () => {
   });
 
   test('reduced motion switched on while the page is open stops it all', async ({ win, page, popover: p, stack }) => {
+    stack.changeMac(office, (m) => { m.slots = 6; });
     await send(stack, 'npm run build');
     await send(stack, 'npm run lint');
     await win.open();
