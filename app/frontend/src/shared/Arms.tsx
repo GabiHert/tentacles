@@ -70,9 +70,14 @@ export function Arms({ name, children, on, jobs, now, more = 0, showMore, large,
   usePulses(box, size, y);
 
   // An arm reaches out only for a job that came while this was on screen.
-  const seen = useRef<Set<string>>();
-  const fresh = (job: Job) => !!seen.current && !seen.current.has(`${name}/${job.name}`);
-  useEffect(() => { seen.current = new Set([...(seen.current ?? []), ...jobs.map((j) => `${name}/${j.name}`)]); });
+  // Decided once for each job, so that drawing again does not cut it short.
+  const shown = useRef(false);
+  const arrived = useRef(new Map<string, boolean>());
+  const fresh = (job: Job) => {
+    if (!arrived.current.has(job.name)) arrived.current.set(job.name, shown.current);
+    return arrived.current.get(job.name)!;
+  };
+  useEffect(() => { shown.current = true; }, []);
 
   // With several rows, each button says which job it is for, also when two run the same command.
   const named = (word: string, job: Job) => {

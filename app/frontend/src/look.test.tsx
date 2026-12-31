@@ -318,3 +318,16 @@ describe('at work', () => {
     expect(all('.arms.working, .pulse')).toHaveLength(0);
   });
 });
+
+describe('an arm that reaches out', () => {
+  it('goes on when the row is drawn again, and never starts over', async () => {
+    const p = popover(one([run('a')]));
+    await p.update(one([run('b'), run('a')]));
+    const arriving = () => all('li.row.new').map((e) => e.querySelector('.row-cmd')!.textContent);
+    expect(arriving()).toEqual(['make b']);
+    const row = all('li.row.new')[0];
+    await p.update({ ...one([run('b'), run('a')]), rev: 9 });
+    expect(arriving()).toEqual(['make b']);
+    expect(all('li.row.new')[0]).toBe(row);
+  });
+});
