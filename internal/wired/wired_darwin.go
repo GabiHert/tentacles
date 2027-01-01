@@ -1,7 +1,8 @@
 package wired
 
 /*
-#cgo LDFLAGS: -framework SystemConfiguration -framework CoreFoundation
+#cgo LDFLAGS: -framework SystemConfiguration -framework IOKit -framework CoreFoundation
+#include <IOKit/IOKitLib.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <dns_sd.h>
 #include <net/if.h>
@@ -32,6 +33,33 @@ static void names_of(const char *want, char *out, size_t size) {
 		strlcat(out, "\n", size);
 	}
 	CFRelease(all);
+}
+
+// Writes the names of the interfaces that a USB cable between two computers
+// makes (NCM), one per line, on the side of the USB host and of the device.
+static void usb_names(char *out, size_t size) {
+	out[0] = 0;
+	io_iterator_t all;
+	if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOEthernetInterface"), &all)) return;
+	for (io_service_t n; (n = IOIteratorNext(all)); IOObjectRelease(n)) {
+		io_service_t driver;
+		if (IORegistryEntryGetParentEntry(n, kIOServicePlane, &driver)) continue;
+		io_name_t class = "";
+		IOObjectGetClass(driver, class);
+		IOObjectRelease(driver);
+		if (!strstr(class, "USB") || !strstr(class, "NCM")) continue;
+		CFTypeRef bsd = IORegistryEntryCreateCFProperty(n, CFSTR("BSD Name"), kCFAllocatorDefault, 0);
+		if (!bsd) continue;
+		char b[IFNAMSIZ];
+		// The others, such as anpi0, are for macOS itself.
+		if (CFGetTypeID(bsd) == CFStringGetTypeID() && CFStringGetCString(bsd, b, sizeof b, kCFStringEncodingUTF8) &&
+			!strncmp(b, "en", 2)) {
+			strlcat(out, b, size);
+			strlcat(out, "\n", size);
+		}
+		CFRelease(bsd);
+	}
+	IOObjectRelease(all);
 }
 
 // Whether something is at the other end of the cable.
@@ -91,6 +119,13 @@ func physical(kind string) []string {
 	defer C.free(unsafe.Pointer(want))
 	var out [2048]C.char
 	C.names_of(want, &out[0], C.size_t(len(out)))
+	return strings.Fields(C.GoString(&out[0]))
+}
+
+// usb names the interfaces that a USB cable to another computer makes.
+func usb() []string {
+	var out [2048]C.char
+	C.usb_names(&out[0], C.size_t(len(out)))
 	return strings.Fields(C.GoString(&out[0]))
 }
 

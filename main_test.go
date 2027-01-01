@@ -151,7 +151,7 @@ func TestTheConnectionInWords(t *testing.T) {
 		{remote.Cable, false, "cable"},
 		{remote.Cable, true, "cable"},
 		{remote.WiFi, false, "Wi-Fi"},
-		{remote.WiFi, true, "Wi-Fi (the cable between the Macs makes no network: use a Thunderbolt one)"},
+		{remote.WiFi, true, "Wi-Fi (the cable makes no network yet: allow the accessory on both Macs)"},
 		{remote.Network, false, "network"},
 		{"", false, "network"},
 	} {

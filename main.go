@@ -244,7 +244,7 @@ func connectionText(by remote.Connection, useless bool) string {
 		text = "network"
 	}
 	if useless && by != remote.Cable {
-		text += " (the cable between the Macs makes no network: use a Thunderbolt one)"
+		text += " (the cable makes no network yet: allow the accessory on both Macs)"
 	}
 	return text
 }

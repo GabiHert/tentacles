@@ -136,6 +136,31 @@ echo '{"type":"result"}'`)
 	}
 }
 
+// A USB-C cable makes an interface whose name changes with every plug.
+func TestAUSBCable(t *testing.T) {
+	for _, iface := range []string{"en90", "en91"} {
+		f := newFake(t)
+		Ways = plugged(iface)
+		t.Cleanup(func() { Ways = nil })
+		f.write("ssh.sh", `case "$last" in *SSH_CONNECTION*) printf 'interface: en3\n\ttype: USB Ethernet\n'; exit ;; esac
+echo '{"version":"v1"}'`)
+		r, by := f.client(), Connection("")
+		r.Connected = func(c Connection) { by = c }
+		if _, err := r.Report(t.Context()); err != nil || by != Cable {
+			t.Fatal(err, by, f.calls())
+		}
+		if l := f.last("ssh", "report"); !strings.Contains(l, "HostName=fe80::1%%"+iface) || !strings.Contains(l, "HostKeyAlias=office-mac.local") {
+			t.Fatal(l)
+		}
+	}
+}
+
+type plugged string
+
+func (p plugged) Wired(context.Context, string) []string { return []string{"fe80::1%" + string(p)} }
+func (p plugged) Up(iface string) bool                   { return iface == string(p) }
+func (p plugged) WiFi(context.Context, string) bool      { return true }
+
 func TestPulledOutDuringTheCopy(t *testing.T) {
 	f, _ := withCable(t, newMac(`{"name":"my-project-1","state":"running"}`))
 	f.write("rsync.sh", throughCable+`

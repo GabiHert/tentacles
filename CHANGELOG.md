@@ -6,7 +6,7 @@ All notable changes to Tentacles. The format is [Keep a Changelog](https://keepa
 
 ### Added
 
-- A cable between the Macs is used by itself when there is one, and Wi-Fi when there is not. Thunderbolt and Ethernet work, with nothing to set up. `tentacles status` and the app say which is in use.
+- A cable between the Macs is used by itself when there is one, and Wi-Fi when there is not. A USB-C cable works, also the one that charges a MacBook, and so do Thunderbolt and Ethernet. The first time, macOS asks to allow the accessory. `tentacles status` and the app say which is in use.
 - The guard does not take the power another Mac gives through a cable for a charger: jobs stop when the real one is out. Run `tentacles deploy` on a Mac that already had the guard.
 - `tentacles run --image` runs a job in a container, in the same line as the other jobs. It needs an extension that runs containers: run `tentacles extend orbstack` again on a Mac that already had it.
 - A Mac runs several jobs at once and queues the ones that do not fit, which start by themselves. `tentacles run --memory`, `tentacles pull --job`, and `jobs` says why one waits or is paused.

@@ -1,6 +1,6 @@
-// Package wired finds another Mac on the wired interfaces of this one: a
-// Thunderbolt cable between the two, or Ethernet. It only looks, and changes
-// no network setting.
+// Package wired finds another Mac on the wired interfaces of this one: a USB-C
+// or Thunderbolt cable between the two, or Ethernet. It only looks, and
+// changes no network setting.
 package wired
 
 import (
@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"tentacles/internal/sensors"
@@ -20,6 +19,9 @@ const (
 	// dial how long its SSH port has. A cable answers in a few milliseconds.
 	lookup = 400 * time.Millisecond
 	dial   = 300 * time.Millisecond
+	// others is how much longer the other interfaces have after the first one
+	// answered: most of them, such as a phone, lead to no Mac.
+	others = 50 * time.Millisecond
 )
 
 // Find returns the addresses of a .local name that answer over SSH on a wired
@@ -30,24 +32,35 @@ func Find(ctx context.Context, name string) []string {
 	if !strings.HasSuffix(strings.ToLower(name), ".local") {
 		return nil
 	}
-	var (
-		wg    sync.WaitGroup
-		mu    sync.Mutex
-		found []string
-	)
-	for _, i := range links() {
-		wg.Go(func() {
-			for _, a := range resolve(i.Index, name, lookup) {
-				addr := a.WithZone(i.Name).String()
-				if answers(ctx, addr) {
-					mu.Lock()
-					found = append(found, addr)
-					mu.Unlock()
-				}
+	return gather(links(), func(i net.Interface) (found []string) {
+		for _, a := range resolve(i.Index, name, lookup) {
+			if addr := a.WithZone(i.Name).String(); answers(ctx, addr) {
+				found = append(found, addr)
 			}
-		})
+		}
+		return found
+	})
+}
+
+// gather asks all interfaces at once, and does not wait for the silent ones
+// once another has answered.
+func gather(on []net.Interface, ask func(net.Interface) []string) (found []string) {
+	answers := make(chan []string, len(on))
+	for _, i := range on {
+		go func() { answers <- ask(i) }()
 	}
-	wg.Wait()
+	var late <-chan time.Time
+	for range on {
+		select {
+		case a := <-answers:
+			if found = append(found, a...); len(a) > 0 && late == nil {
+				late = time.After(others)
+			}
+		case <-late:
+			slices.Sort(found)
+			return found
+		}
+	}
 	slices.Sort(found)
 	return found
 }
@@ -65,13 +78,30 @@ func links() []net.Interface {
 	if len(all) == 0 {
 		return nil
 	}
-	names := physical("")
-	return slices.DeleteFunc(all, func(i net.Interface) bool { return !slices.Contains(names, i.Name) })
+	// macOS leaves the network of a USB-C cable out of its list of hardware on
+	// the Mac that is the USB host. Its name changes with every plug.
+	hardware, cable := physical(""), usb()
+	return slices.DeleteFunc(all, func(i net.Interface) bool {
+		return !slices.Contains(hardware, i.Name) && !(slices.Contains(cable, i.Name) && addressed(i))
+	})
 }
 
-// Useless says that a USB-C cable goes to another Mac and makes no network, as
-// charging cables do: they have no Thunderbolt.
-func Useless() bool { return sensors.MacConnected() && !Up("bridge0") }
+// addressed says whether macOS gave an interface an IPv4 address, if only one
+// it made up. A USB-C cable makes a second interface without one, which seems
+// to be for macOS itself.
+func addressed(i net.Interface) bool {
+	addrs, _ := i.Addrs()
+	return slices.ContainsFunc(addrs, func(a net.Addr) bool {
+		n, ok := a.(*net.IPNet)
+		return ok && n.IP.To4() != nil
+	})
+}
+
+// Useless says that a cable seems to go to another Mac and makes no network:
+// mostly because the accessory was not allowed yet.
+func Useless() bool {
+	return sensors.MaybeMac() && !Up("bridge0") && !slices.ContainsFunc(usb(), Up)
+}
 
 func answers(ctx context.Context, addr string) bool {
 	d := net.Dialer{Timeout: dial}

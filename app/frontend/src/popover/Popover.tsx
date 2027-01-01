@@ -124,7 +124,7 @@ export function Popover({ state, initial = {} }: { state: State; initial?: Popov
     : update.state === 'failed' && update.error === 'other' && update.latest ? { text: `The update did not finish. You still have ${state.app.version}.`, action: 'Try again', go: () => run('installUpdate', {}) }
     : update.state === 'downloading' ? { text: `Downloading version ${update.latest}. The app restarts by itself.` }
     : update.state === 'updated' && !dismissed ? { text: `Updated to version ${state.app.version}.`, action: 'Close', go: () => setDismissed(true) }
-    : state.uselessCable ? { text: 'The cable between the Macs makes no network. Use a Thunderbolt cable.' }
+    : state.uselessCable ? { text: 'The cable makes no network yet. Allow the accessory on both Macs.' }
     : undefined;
 
   return (

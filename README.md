@@ -80,9 +80,9 @@ The copy leaves out `.git`, `.env*`, `node_modules` and whatever `.gitignore` li
 
 ### With a cable
 
-Plug a cable between the two Macs and tentacles uses it by itself; take it out and it goes back to Wi-Fi. There is nothing to set up, and nothing else on either Mac changes its way. `tentacles status` and the app say which is in use.
+Plug a cable between the two Macs and tentacles uses it by itself; take it out and it goes back to Wi-Fi. There is no address or setting to enter, and nothing else on either Mac changes its way. `tentacles status` and the app say which is in use.
 
-- **Between the two Macs:** a Thunderbolt 3, 4 or 5 cable, with the lightning bolt on its plugs. The USB-C cable that charges a MacBook has no Thunderbolt and makes no network.
+- **Between the two Macs:** a USB-C cable, also the one that charges a MacBook. The first time, allow the accessory on both Macs when macOS asks: until then the cable makes no network. A Thunderbolt 3, 4 or 5 cable, with the lightning bolt on its plugs, is faster.
 - **Ethernet:** an adapter on both Macs, joined by a cable or through the same router. If either is on Wi-Fi, that is no cable.
 - **What gets faster:** copying the project and bringing results back and, a little, every command. The job itself does not.
 - **The same Mac:** the cable is only another address. The SSH key saved for that Mac must match there too, or the cable is not used.

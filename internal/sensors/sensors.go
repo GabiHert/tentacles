@@ -36,25 +36,28 @@ static int number(CFDictionaryRef d, CFStringRef key) {
 	return v;
 }
 
-// Whether a Mac is at the other end of a USB-C port: an Apple device that can
-// both give and take power. Chargers only give. macOS does not document this
-// list, so without it the answer is no, and power counts as a charger's.
-static int mac_connected(void) {
+enum { max_ports = 8 };
+struct port { int vendor, dual, gives; };
+
+// Lists what is at the other end of each port. macOS does not document this
+// list; without it there are none.
+static int ports(struct port *out) {
 	io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
 	if (!s) return 0;
 	CFTypeRef all = IORegistryEntryCreateCFProperty(s, CFSTR("FedDetails"), kCFAllocatorDefault, 0);
 	IOObjectRelease(s);
 	if (!all) return 0;
-	int found = 0;
+	int n = 0;
 	if (CFGetTypeID(all) == CFArrayGetTypeID()) {
-		for (CFIndex i = 0; i < CFArrayGetCount(all); i++) {
+		for (CFIndex i = 0; i < CFArrayGetCount(all) && n < max_ports; i++) {
 			CFDictionaryRef p = CFArrayGetValueAtIndex(all, i);
-			if (CFGetTypeID(p) == CFDictionaryGetTypeID() && number(p, CFSTR("FedVendorID")) == 0x05ac &&
-				number(p, CFSTR("FedDualRolePower"))) found = 1;
+			if (CFGetTypeID(p) != CFDictionaryGetTypeID()) continue;
+			out[n++] = (struct port){number(p, CFSTR("FedVendorID")), number(p, CFSTR("FedDualRolePower")),
+				number(p, CFSTR("FedPortPowerRole"))};
 		}
 	}
 	CFRelease(all);
-	return found;
+	return n;
 }
 
 // The power in use, in watts, or 0 when it is not said. macOS uses the
@@ -69,15 +72,48 @@ static int adapter_watts(void) {
 */
 import "C"
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // macWatts is the most a Mac gives through a port. Displays and chargers of
 // Apple give more.
 const macWatts = 15
 
-// MacConnected says whether another Mac seems to be at the end of a USB-C
-// cable.
-func MacConnected() bool { return C.mac_connected() == 1 }
+const apple = 0x05ac
+
+// port is a USB-C port and what is at its other end.
+type port struct {
+	vendor int  // 0 when nothing is there, or the owner did not allow it yet
+	dual   bool // it can both give and take power; chargers only give
+	gives  bool // this Mac gives the power
+}
+
+func (p port) mac() bool { return p.vendor == apple && p.dual }
+
+// maybeMac also counts what was not allowed yet, when it takes power from this
+// Mac.
+func (p port) maybeMac() bool { return p.mac() || p.vendor == 0 && p.dual && p.gives }
+
+func usbPorts() []port {
+	var list [C.max_ports]C.struct_port
+	out := make([]port, C.ports(&list[0]))
+	for i := range out {
+		out[i] = port{int(list[i].vendor), list[i].dual != 0, list[i].gives != 0}
+	}
+	return out
+}
+
+// fromMac says whether the power in use comes from another Mac. When macOS
+// does not say what is connected the answer is no, and it counts as a charger's.
+func fromMac(ports []port, watts int) bool {
+	return slices.ContainsFunc(ports, port.mac) && watts <= macWatts
+}
+
+// MaybeMac says whether another Mac seems to be at the end of a USB-C cable,
+// allowed or not. It is only for hints: the guard does not use it.
+func MaybeMac() bool { return slices.ContainsFunc(usbPorts(), port.maybeMac) }
 
 type Reading struct {
 	LidClosed     bool
@@ -96,5 +132,5 @@ func Read() (Reading, error) {
 	}
 	// macOS omits SleepDisabled until it is first set.
 	return Reading{LidClosed: lid == 1, OnAC: ac == 1, SleepDisabled: C.sleep_disabled() == 1,
-		FromMac: ac == 1 && MacConnected() && C.adapter_watts() <= macWatts}, nil
+		FromMac: ac == 1 && fromMac(usbPorts(), int(C.adapter_watts()))}, nil
 }

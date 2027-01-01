@@ -357,7 +357,7 @@ describe('the connection', () => {
 
   it('says that a cable makes no network', () => {
     popover({ ...one([], { connection: 'wifi' }), uselessCable: true });
-    has('The cable between the Macs makes no network. Use a Thunderbolt cable.');
+    has('The cable makes no network yet. Allow the accessory on both Macs.');
     has('Lid closed, on charger. Ready for a job.');
   });
 });
