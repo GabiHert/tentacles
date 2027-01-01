@@ -87,7 +87,7 @@ Plug a cable between the two Macs and tentacles uses it by itself; take it out a
 - **What gets faster:** copying the project and bringing results back and, a little, every command. The job itself does not.
 - **The same Mac:** the cable is only another address. The SSH key saved for that Mac must match there too, or the cable is not used.
 - **Taken out halfway:** jobs go on, since they do not depend on the connection. A copy goes on over Wi-Fi: files that arrived stay, and the one on its way is sent again. A job being sent gets in line once. `tentacles claude`, `check` and `cancel` say that the connection dropped, and are not repeated.
-- **Power:** a Mac may give power to the other through the cable. The guard does not count that as a charger, so keep the borrowed Mac on its own.
+- **Power:** a Mac may give power to the other through the cable. The guard ignores power that it recognises as coming from another Mac, but it may not recognise every one. Keep the borrowed Mac on its own charger, and do not count on jobs stopping when that one is unplugged while the cable is in.
 
 A cable is found by the Mac's `.local` name, with SSH on its usual port. Password steps, such as `setup`, `deploy` and `extend`, send the password the usual way.
 
