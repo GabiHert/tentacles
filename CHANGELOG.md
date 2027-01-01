@@ -4,6 +4,8 @@ All notable changes to Tentacles. The format is [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Added
 
 - A cable between the Macs is used by itself when there is one, and Wi-Fi when there is not. A USB-C cable works, also the one that charges a MacBook, and so do Thunderbolt and Ethernet. The first time, macOS asks to allow the accessory. `tentacles status` and the app say which is in use.
